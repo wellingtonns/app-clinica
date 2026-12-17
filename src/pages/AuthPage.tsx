@@ -1,5 +1,22 @@
 import { FormEvent, useState } from "react";
-import { Lock, Mail, UserRound } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarCheck,
+  CalendarDays,
+  ClipboardList,
+  Eye,
+  EyeOff,
+  LayoutDashboard,
+  Lock,
+  Mail,
+  Settings,
+  Sparkles,
+  TrendingUp,
+  UserRound,
+  Users,
+  UsersRound,
+  Wallet
+} from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 
@@ -20,6 +37,7 @@ export function AuthPage({ mode }: Props) {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const isLogin = mode === "login";
 
@@ -67,32 +85,51 @@ export function AuthPage({ mode }: Props) {
         <aside className="auth-brand-panel">
           <img src="/stetic-soft-logo.png" alt="SteticSoft" className="auth-logo" />
           <div className="auth-brand-copy">
-            <h1>Gestão inteligente para sua clínica</h1>
+            <h1>
+              Gestão inteligente para sua <span className="auth-highlight">clínica</span>
+            </h1>
             <p>Organize agendamentos, pacientes, procedimentos, profissionais e muito mais em um só lugar.</p>
           </div>
-          <div className="auth-illustration" aria-hidden="true">
-            <div className="mini-window">
-              <div className="mini-sidebar">
-                <span />
-                <span />
-                <span />
-                <span />
-              </div>
-              <div className="mini-content">
-                <div className="mini-topline" />
-                <div className="mini-metrics">
-                  <span />
-                  <span />
-                  <span />
+          <div className="auth-showcase" aria-hidden="true">
+            <div className="auth-laptop-screen">
+              <div className="auth-dash">
+                <div className="auth-dash-sidebar">
+                  <span className="is-active"><LayoutDashboard size={12} /></span>
+                  <span><CalendarDays size={12} /></span>
+                  <span><Users size={12} /></span>
+                  <span><ClipboardList size={12} /></span>
+                  <span><Wallet size={12} /></span>
+                  <span><Settings size={12} /></span>
                 </div>
-                <div className="mini-chart">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
+                <div className="auth-dash-main">
+                  <div className="auth-dash-top">
+                    <i />
+                    <b />
+                  </div>
+                  <div className="auth-dash-tiles">
+                    <div><CalendarDays size={13} /><i /></div>
+                    <div><Users size={13} /><i /></div>
+                    <div><Sparkles size={13} /><i /></div>
+                  </div>
+                  <div className="auth-dash-chart">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </div>
                 </div>
               </div>
+            </div>
+            <div className="auth-laptop-base" />
+            <div className="auth-float auth-float-top">
+              <span><CalendarCheck size={16} /></span>
+              <div><i /><i /></div>
+            </div>
+            <div className="auth-float auth-float-bottom">
+              <span><TrendingUp size={16} /></span>
+              <div><i /><i /></div>
             </div>
           </div>
         </aside>
@@ -146,11 +183,20 @@ export function AuthPage({ mode }: Props) {
                 <input
                   autoComplete={isLogin ? "current-password" : "new-password"}
                   disabled={isSubmitting}
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   placeholder="Sua senha"
                 />
+                <button
+                  className="auth-password-toggle"
+                  type="button"
+                  aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((current) => !current)}
+                >
+                  {showPassword ? <EyeOff aria-hidden="true" size={20} /> : <Eye aria-hidden="true" size={20} />}
+                </button>
               </div>
             </label>
 
@@ -175,12 +221,16 @@ export function AuthPage({ mode }: Props) {
 
             <button className="auth-submit" type="submit" disabled={isSubmitting}>
               {isSubmitting ? (isLogin ? "Entrando..." : "Criando conta...") : isLogin ? "Entrar" : "Criar conta"}
+              {!isSubmitting ? <ArrowRight aria-hidden="true" size={20} /> : null}
             </button>
             {isLogin ? <p className="auth-switch"><Link to="/esqueci-senha">Esqueci minha senha</Link></p> : null}
           </form>
 
           {isLogin ? (
-            <p className="auth-switch">Ainda não tem acesso? Solicite ao administrador da clínica.</p>
+            <div className="auth-access-note">
+              <span><UsersRound aria-hidden="true" size={20} /></span>
+              <p>Ainda não tem acesso? Solicite ao administrador da clínica.</p>
+            </div>
           ) : null}
         </div>
       </section>
