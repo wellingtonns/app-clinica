@@ -1,4 +1,6 @@
 import { ChangeEvent, FormEvent, useMemo, useState } from "react";
+import { useConfirm } from "../components/ui/ConfirmDialog";
+import { useToast } from "../components/ui/Toast";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { AttendanceRecordViewModal } from "../components/AttendanceRecordViewModal";
 import { CrudPanel } from "../components/CrudPanel";
@@ -17,7 +19,7 @@ import {
   StoredAsset
 } from "../types";
 import { filesToStoredAssets, isImage, isPdf, triggerDownload } from "../utils/files";
-import { formatDate, formatDateTime } from "../utils/format";
+import { formatDate, formatDateTime, todayIso } from "../utils/format";
 
 type Props = {
   patients: Patient[];
@@ -183,6 +185,8 @@ export function PatientDetailsPage({
   deletePatientFile
 }: Props) {
   const { patientId = "" } = useParams();
+  const confirm = useConfirm();
+  const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = (searchParams.get("tab") as TabKey) || "resumo";
 
@@ -233,7 +237,7 @@ export function PatientDetailsPage({
   const [photoUploadMeta, setPhotoUploadMeta] = useState({
     category: "Antes" as PhotoCategory,
     description: "",
-    capturedAt: new Date().toISOString().slice(0, 10),
+    capturedAt: todayIso(),
     area: "Geral" as const
   });
   const [fileEditingId, setFileEditingId] = useState<string | null>(null);
@@ -282,7 +286,7 @@ export function PatientDetailsPage({
     setPhotoUploadMeta({
       category: "Antes",
       description: "",
-      capturedAt: new Date().toISOString().slice(0, 10),
+      capturedAt: todayIso(),
       area: "Geral"
     });
   };
@@ -305,7 +309,7 @@ export function PatientDetailsPage({
       event.target.value = "";
     } catch (error) {
       console.error(error);
-      window.alert(error instanceof Error ? error.message : "Não foi possível enviar o arquivo.");
+      toast.error("Falha no envio", error instanceof Error ? error.message : "Não foi possível enviar o arquivo.");
     }
   };
 
@@ -744,8 +748,8 @@ export function PatientDetailsPage({
                       <button
                         className="inline-button danger"
                         type="button"
-                        onClick={() => {
-                          if (!window.confirm("Excluir esta versão da anamnese?")) return;
+                        onClick={async () => {
+                          if (!(await confirm({ title: "Excluir anamnese", description: "Esta versão da anamnese será excluída definitivamente.", confirmLabel: "Excluir" }))) return;
                           deleteAnamnesis(record.id);
                           if (anamnesisEditingId === record.id) resetAnamnesisForm();
                         }}
@@ -909,8 +913,8 @@ export function PatientDetailsPage({
                       <button
                         className="inline-button danger"
                         type="button"
-                        onClick={() => {
-                          if (!window.confirm("Excluir esta versão do contrato?")) return;
+                        onClick={async () => {
+                          if (!(await confirm({ title: "Excluir contrato", description: "Esta versão do contrato será excluída definitivamente.", confirmLabel: "Excluir" }))) return;
                           deleteContract(contract.id);
                           if (selectedContractAsset?.id === contract.file.id) {
                             setSelectedContractAsset(patientContracts.find((item) => item.id !== contract.id)?.file ?? null);
@@ -1017,7 +1021,7 @@ export function PatientDetailsPage({
                   <span>Envio múltiplo de fotos</span>
                   <input
                     type="file"
-                    accept=".jpg,.jpeg,.png,.webp,.svg"
+                    accept=".jpg,.jpeg,.png,.webp"
                     multiple
                     onChange={(event) =>
                       handleAssetUpload(
@@ -1109,8 +1113,8 @@ export function PatientDetailsPage({
                       <button
                         className="inline-button danger"
                         type="button"
-                        onClick={() => {
-                          if (!window.confirm("Excluir este procedimento?")) return;
+                        onClick={async () => {
+                          if (!(await confirm({ title: "Excluir procedimento", description: "O procedimento e as fotos vinculadas serão excluídos definitivamente.", confirmLabel: "Excluir" }))) return;
                           deleteProcedure(procedure.id);
                           if (procedureEditingId === procedure.id) resetProcedureForm();
                         }}
@@ -1339,8 +1343,8 @@ export function PatientDetailsPage({
                       <button
                         className="inline-button danger"
                         type="button"
-                        onClick={() => {
-                          if (!window.confirm("Excluir este arquivo?")) return;
+                        onClick={async () => {
+                          if (!(await confirm({ title: "Excluir arquivo", description: "O arquivo será removido da ficha do paciente.", confirmLabel: "Excluir" }))) return;
                           deletePatientFile(fileRecord.id);
                           if (fileEditingId === fileRecord.id) resetFileForm();
                         }}

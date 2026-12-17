@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useConfirm } from "../components/ui/ConfirmDialog";
 import { CrudPanel } from "../components/CrudPanel";
 import { PageTopbar } from "../components/PageTopbar";
 import { PatientModal } from "../components/PatientModal";
@@ -57,6 +58,7 @@ export function PatientsPage({
   updateProcedure,
   deleteProcedure
 }: Props) {
+  const confirm = useConfirm();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"Todos" | Patient["status"]>("Todos");
   const [sortBy, setSortBy] = useState<SortKey>("name");
@@ -216,8 +218,13 @@ export function PatientsPage({
                         <button
                           className="inline-button danger"
                           type="button"
-                          onClick={() => {
-                            if (!window.confirm(`Excluir o paciente ${patient.fullName}?`)) return;
+                          onClick={async () => {
+                            const confirmed = await confirm({
+                              title: "Excluir paciente",
+                              description: `Excluir ${patient.fullName} remove também agendamentos, anamneses, contratos, procedimentos, arquivos, prontuários e lançamentos financeiros vinculados. Esta ação não pode ser desfeita. Para manter o histórico, prefira alterar o status para Inativo.`,
+                              confirmLabel: "Excluir paciente"
+                            });
+                            if (!confirmed) return;
                             deletePatient(patient.id);
                           }}
                         >

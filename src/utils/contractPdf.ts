@@ -1,4 +1,5 @@
 import { AnamnesisRecord, Patient, ProcedureRecord, StoredAsset } from "../types";
+import { todayIso } from "./format";
 
 function escapePdfText(value: string) {
   return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
@@ -24,7 +25,7 @@ function buildContractLines(patient: Patient, anamnesis?: AnamnesisRecord, proce
     `Endereço: ${patient.address || "Não informado"}`,
     "",
     `Procedimento/servico: ${procedure?.name || procedure?.procedureType || "A definir"}`,
-    `Data de referência: ${formatDate(procedure?.date || new Date().toISOString().slice(0, 10))}`,
+    `Data de referência: ${formatDate(procedure?.date || todayIso())}`,
     `Objetivo do paciente: ${anamnesis?.mainComplaint || "Não informado"}`,
     "",
     "Normas e regras:",
@@ -35,7 +36,7 @@ function buildContractLines(patient: Patient, anamnesis?: AnamnesisRecord, proce
     "",
     `Observações clínicas: ${anamnesis?.professionalObservations || "Sem observações adicionais."}`,
     "",
-    `Local e data: ${city}, ${formatDate(new Date().toISOString().slice(0, 10))}`,
+    `Local e data: ${city}, ${formatDate(todayIso())}`,
     "",
     "Assinatura do paciente: __________________________________________",
     "",

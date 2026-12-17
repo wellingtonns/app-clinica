@@ -1,5 +1,8 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { ConfirmProvider } from "./components/ui/ConfirmDialog";
+import { ErrorState } from "./components/ui/EmptyState";
+import { ToastProvider } from "./components/ui/Toast";
 import { AuthProvider, useAuth } from "./hooks/useAuth";
 import { useClinicData } from "./hooks/useClinicData";
 import { AuthPage } from "./pages/AuthPage";
@@ -48,14 +51,9 @@ function AuthenticatedRoutes({ onLogout }: { onLogout: () => void }) {
 
   return (
     <Layout onLogout={onLogout}>
-      {clinicData.loadError ? (
-        <div className="empty-state">
-          {clinicData.loadError}
-        </div>
-      ) : clinicData.isLoading ? (
-        <div className="empty-state">
-          Carregando dados da clínica...
-        </div>
+      {clinicData.isLoading ? <div className="ui-loading-bar" role="progressbar" aria-label="Carregando dados" /> : null}
+      {clinicData.loadError && !clinicData.isLoading ? (
+        <ErrorState message={clinicData.loadError} onRetry={clinicData.reload} />
       ) : null}
       <Routes>
         <Route
@@ -186,6 +184,8 @@ function AuthenticatedRoutes({ onLogout }: { onLogout: () => void }) {
 function App() {
   return (
     <BrowserRouter>
+      <ToastProvider>
+      <ConfirmProvider>
       <AuthProvider>
         <Routes>
           <Route
@@ -202,6 +202,8 @@ function App() {
           <Route path="/*" element={<ProtectedApp />} />
         </Routes>
       </AuthProvider>
+      </ConfirmProvider>
+      </ToastProvider>
     </BrowserRouter>
   );
 }

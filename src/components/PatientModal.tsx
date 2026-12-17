@@ -1,4 +1,5 @@
 import { ChangeEvent, useEffect, useMemo, useState } from "react";
+import { useConfirm } from "./ui/ConfirmDialog";
 import { AttendanceRecordViewModal } from "./AttendanceRecordViewModal";
 import {
   AnamnesisRecord,
@@ -14,7 +15,7 @@ import {
 } from "../types";
 import { createGeneratedContractAsset } from "../utils/contractPdf";
 import { filesToStoredAssets, isImage, isPdf, triggerDownload } from "../utils/files";
-import { formatDate, formatDateTime } from "../utils/format";
+import { formatDate, formatDateTime, toLocalIsoDate, todayIso } from "../utils/format";
 
 type PatientInput = Omit<Patient, "id" | "createdAt" | "updatedAt">;
 type AnamnesisInput = Omit<AnamnesisRecord, "id" | "version" | "createdAt" | "updatedAt">;
@@ -334,6 +335,7 @@ export function PatientModal({
   updateProcedure,
   deleteProcedure: _deleteProcedure
 }: Props) {
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState<TabKey>("dados");
   const [patientId, setPatientId] = useState<string | null>(patient?.id ?? null);
   const [error, setError] = useState("");
@@ -348,7 +350,7 @@ export function PatientModal({
     category: "Antes" as PhotoCategory,
     area: "Geral" as BodyArea,
     description: "",
-    capturedAt: new Date().toISOString().slice(0, 10)
+    capturedAt: todayIso()
   });
   const [viewerAsset, setViewerAsset] = useState<StoredAsset | null>(null);
   const [viewerTitle, setViewerTitle] = useState("");
@@ -371,7 +373,7 @@ export function PatientModal({
       category: "Antes",
       area: "Geral",
       description: "",
-      capturedAt: new Date().toISOString().slice(0, 10)
+      capturedAt: todayIso()
     });
     setPatientForm(
       patient
@@ -421,7 +423,7 @@ export function PatientModal({
   const oneYearAgo = useMemo(() => {
     const date = new Date();
     date.setFullYear(date.getFullYear() - 1);
-    return date.toISOString().slice(0, 10);
+    return toLocalIsoDate(date);
   }, []);
   const patientMedicalRecords = useMemo(
     () =>
@@ -601,7 +603,7 @@ export function PatientModal({
       ...contractForm,
       patientId,
       contractType: contractForm.contractType.trim() || "Contrato assinado",
-      signedAt: contractForm.signedAt || new Date().toISOString().slice(0, 10)
+      signedAt: contractForm.signedAt || todayIso()
     };
 
     if (editingContractId) updateContract(editingContractId, payload);
@@ -634,7 +636,7 @@ export function PatientModal({
     const payload = {
       ...procedureForm,
       patientId,
-      date: procedureForm.date || new Date().toISOString().slice(0, 10)
+      date: procedureForm.date || todayIso()
     };
 
     if (editingProcedureId) updateProcedure(editingProcedureId, payload);
@@ -1008,7 +1010,9 @@ export function PatientModal({
                           }}>
                             Editar
                           </button>
-                          <button className="inline-button danger" type="button" onClick={() => deleteAnamnesis(record.id)}>
+                          <button className="inline-button danger" type="button" onClick={async () => {
+                            if (await confirm({ title: "Excluir anamnese", description: `A versão ${record.version} da anamnese será excluída definitivamente.`, confirmLabel: "Excluir" })) deleteAnamnesis(record.id);
+                          }}>
                             Excluir
                           </button>
                         </div>
@@ -1159,7 +1163,9 @@ export function PatientModal({
                           }}>
                             Substituir
                           </button>
-                          <button className="inline-button danger" type="button" onClick={() => deleteContract(contract.id)}>
+                          <button className="inline-button danger" type="button" onClick={async () => {
+                            if (await confirm({ title: "Remover contrato", description: `A versão ${contract.version} do contrato será removida definitivamente.`, confirmLabel: "Remover" })) deleteContract(contract.id);
+                          }}>
                             Remover
                           </button>
                         </div>

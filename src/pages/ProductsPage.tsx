@@ -1,4 +1,5 @@
 import { FormEvent, useState } from "react";
+import { useConfirm } from "../components/ui/ConfirmDialog";
 import { CrudPanel } from "../components/CrudPanel";
 import { PageTopbar } from "../components/PageTopbar";
 import { Product } from "../types";
@@ -28,6 +29,7 @@ const emptyForm: Omit<Product, "id"> = {
 };
 
 export function ProductsPage({ products, createProduct, updateProduct, deleteProduct }: Props) {
+  const confirm = useConfirm();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
@@ -118,7 +120,14 @@ export function ProductsPage({ products, createProduct, updateProduct, deletePro
                           <button className="inline-button" type="button" onClick={() => openEditModal(product)}>
                             Editar
                           </button>
-                          <button className="inline-button danger" type="button" onClick={() => deleteProduct(product.id)}>
+                          <button className="inline-button danger" type="button" onClick={async () => {
+                            const confirmed = await confirm({
+                              title: "Remover produto",
+                              description: `Remover ${product.name} apaga também as movimentações de estoque e as despesas vinculadas a ele. Esta ação não pode ser desfeita.`,
+                              confirmLabel: "Remover produto"
+                            });
+                            if (confirmed) deleteProduct(product.id);
+                          }}>
                             Excluir
                           </button>
                         </div>

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useToast } from "../components/ui/Toast";
 import { useLocation } from "react-router-dom";
 import {
   AnamnesisRecord,
@@ -18,6 +19,7 @@ import {
   Professional,
   RoleName
 } from "../types";
+import { todayIso } from "../utils/format";
 
 type PatientInput = Omit<Patient, "id" | "createdAt" | "updatedAt">;
 type ProductInput = Omit<Product, "id">;
@@ -208,7 +210,7 @@ function hasAppointmentMedicalRecord(raw: {
       raw.attendanceProcedureDescription ||
       raw.attendanceStartedAt ||
       raw.status === "Finalizado" ||
-      raw.status === "ConcluÃ­do" ||
+      raw.status === "Concluído" ||
       raw.status === "Realizado"
   );
 }
@@ -430,7 +432,7 @@ function syncFinancialEntries(
       productId: product.id,
       productName: product.name,
       description: `Compra/estoque: ${product.name}`,
-      date: product.purchaseDate || new Date().toISOString().slice(0, 10),
+      date: product.purchaseDate || todayIso(),
       amount,
       paidAmount: amount,
       balanceAmount: 0,
@@ -507,9 +509,9 @@ async function mutateClinicResource(resource: string, method: "POST" | "PUT" | "
   });
 
   if (!response.ok) {
-    const payload = await response.json().catch(() => null);
-    const debugMessage = payload?.debug?.message ? ` Detalhe: ${payload.debug.message}` : "";
-    throw new Error(`${payload?.error ?? "Não foi possível salvar os dados."}${debugMessage}`);
+    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+    // Mostra só a mensagem amigável do servidor; detalhes técnicos ficam no log.
+    throw new Error(payload?.error ?? "Não foi possível salvar os dados.");
   }
 }
 
@@ -520,6 +522,11 @@ export function useClinicData() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [hasFreshServerData, setHasFreshServerData] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const toast = useToast();
+  // Cópia síncrona do estado: as mutações calculam o próximo estado fora do updater do React,
+  // para não disparar requisições duas vezes (o StrictMode executa updaters em dobro).
+  const dataRef = useRef<PersistedClinicData>(emptyClinicData);
 
   useEffect(() => {
     let isMounted = true;
@@ -530,6 +537,7 @@ export function useClinicData() {
       .then((freshData) => {
         if (!isMounted || clinicDataVersion !== requestedVersion) return;
         markClinicDataVersion();
+        dataRef.current = freshData;
         setData(freshData);
         setHasFreshServerData(true);
         setLoadError(null);
@@ -538,7 +546,8 @@ export function useClinicData() {
         console.error(error);
         if (isMounted) {
           setHasFreshServerData(false);
-          setLoadError("Não foi possível carregar os dados da clínica.");
+          setLoadError("Não foi possível carregar os dados da clínica. Verifique sua conexão e tente novamente.");
+          dataRef.current = emptyClinicData;
           setData(emptyClinicData);
         }
       })
@@ -549,14 +558,13 @@ export function useClinicData() {
     return () => {
       isMounted = false;
     };
-  }, [clinicScope.scope, clinicScope.id]);
+  }, [clinicScope.scope, clinicScope.id, reloadKey]);
 
   const canPersistClinicData = () => {
     if (hasFreshServerData) return true;
 
     const message = "Não foi possível confirmar os dados do banco. Recarregue a página antes de salvar alterações.";
-    setLoadError(message);
-    if (typeof window !== "undefined") window.alert(message);
+    toast.error("Alteração não salva", message);
     return false;
   };
 
@@ -566,31 +574,29 @@ export function useClinicData() {
   ) => {
     if (!canPersistClinicData()) return false;
 
-    setData((current) => {
-      const next = withSyncedFinancialEntries(updater(current));
-      const previous = current;
-      markClinicDataVersion();
-      void mutation()
-        .then(() => fetchClinicData(clinicScope))
-        .then((freshData) => {
-          const normalized = withSyncedFinancialEntries(normalizeClinicData(freshData));
-          markClinicDataVersion();
-          setData(normalized);
-          setHasFreshServerData(true);
-          setLoadError(null);
-        })
-        .catch((error) => {
-          console.error(error);
-          markClinicDataVersion();
-          setData(previous);
-          const message = error instanceof Error ? error.message : "Não foi possível salvar no banco.";
-          setLoadError(`${message} A alteração foi desfeita.`);
-          if (typeof window !== "undefined") {
-            window.alert(`${message} A alteração foi desfeita.`);
-          }
-        });
-      return next;
-    });
+    const previous = dataRef.current;
+    const next = withSyncedFinancialEntries(updater(previous));
+    dataRef.current = next;
+    markClinicDataVersion();
+    setData(next);
+
+    void mutation()
+      .then(() => fetchClinicData(clinicScope))
+      .then((freshData) => {
+        markClinicDataVersion();
+        dataRef.current = freshData;
+        setData(freshData);
+        setHasFreshServerData(true);
+        setLoadError(null);
+      })
+      .catch((error) => {
+        console.error(error);
+        markClinicDataVersion();
+        dataRef.current = previous;
+        setData(previous);
+        const message = error instanceof Error ? error.message : "Não foi possível salvar no banco.";
+        toast.error("A alteração foi desfeita", message);
+      });
 
     return true;
   };
@@ -598,6 +604,7 @@ export function useClinicData() {
   return {
     isLoading,
     loadError,
+    reload: () => setReloadKey((key) => key + 1),
     patients: data.patients,
     products: data.products,
     professionals: data.professionals,
@@ -862,7 +869,7 @@ export function useClinicData() {
             ...appointment,
             paymentStatus: status,
             paidAmount: status === "Pago" ? appointment.price : status === "Pendente" || status === "Cancelado" ? 0 : appointment.paidAmount,
-            paymentDate: status === "Pago" ? appointment.paymentDate || toIsoStamp().slice(0, 10) : appointment.paymentDate
+            paymentDate: status === "Pago" ? appointment.paymentDate || todayIso() : appointment.paymentDate
           }
         : undefined;
       const updatedEntry = entry
@@ -871,7 +878,7 @@ export function useClinicData() {
             status,
             paidAmount: status === "Pago" ? entry.amount : status === "Pendente" || status === "Cancelado" ? 0 : entry.paidAmount,
             balanceAmount: status === "Pago" ? 0 : Math.max(entry.amount - (status === "Pendente" || status === "Cancelado" ? 0 : entry.paidAmount), 0),
-            paymentDate: status === "Pago" ? entry.paymentDate || toIsoStamp().slice(0, 10) : entry.paymentDate
+            paymentDate: status === "Pago" ? entry.paymentDate || todayIso() : entry.paymentDate
           }
         : undefined;
 
@@ -885,7 +892,7 @@ export function useClinicData() {
             ...appointment,
             paymentStatus: status,
             paidAmount: status === "Pago" ? appointment.price : status === "Pendente" || status === "Cancelado" ? 0 : appointment.paidAmount,
-            paymentDate: status === "Pago" ? appointment.paymentDate || toIsoStamp().slice(0, 10) : appointment.paymentDate
+            paymentDate: status === "Pago" ? appointment.paymentDate || todayIso() : appointment.paymentDate
           };
         }),
         financialEntries: current.financialEntries.map((item) => (item.id === id ? { ...item, status } : item))
@@ -910,7 +917,7 @@ export function useClinicData() {
             ...input,
             paidAmount: input.status === "Pago" ? entryToUpdate.amount : input.paidAmount,
             balanceAmount: input.status === "Pago" ? 0 : Math.max(entryToUpdate.amount - input.paidAmount, 0),
-            installments: input.paymentMethod === "CartÃ£o de crÃ©dito" ? input.installments : undefined
+            installments: input.paymentMethod === "Cartão de crédito" ? input.installments : undefined
           }
         : undefined;
       const updatedAppointment = appointmentToUpdate
@@ -920,7 +927,7 @@ export function useClinicData() {
             paymentMethod: input.paymentMethod,
             paymentDate: input.paymentDate,
             paidAmount: input.status === "Pago" ? appointmentToUpdate.price : input.paidAmount,
-            installments: input.paymentMethod === "CartÃ£o de crÃ©dito" ? input.installments : undefined
+            installments: input.paymentMethod === "Cartão de crédito" ? input.installments : undefined
           }
         : undefined;
 

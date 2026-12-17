@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CalendarDays, CalendarX, Sparkles, Users, Wallet } from "lucide-react";
 import { Appointment, AppointmentStatus, FinancialEntry, Patient, Professional, AnamnesisRecord } from "../types";
 import { AppointmentDetailsModal } from "../components/AppointmentDetailsModal";
-import { formatCurrency, formatDate } from "../utils/format";
+import { formatCurrency, formatDate, toLocalIsoDate } from "../utils/format";
 
 type Props = {
   isLoadingData?: boolean;
@@ -16,13 +16,6 @@ type Props = {
 };
 
 const statusLabels: AppointmentStatus[] = ["Agendado", "Confirmado", "Em atendimento", "Finalizado", "Concluído", "Desmarcado", "Realizado", "Cancelado"];
-
-function toLocalIsoDate(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
 
 function addDays(date: Date, amount: number) {
   const nextDate = new Date(date);

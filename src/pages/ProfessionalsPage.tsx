@@ -1,4 +1,5 @@
 import { FormEvent, useMemo, useState } from "react";
+import { useConfirm } from "../components/ui/ConfirmDialog";
 import { CrudPanel } from "../components/CrudPanel";
 import { PageTopbar } from "../components/PageTopbar";
 import { Professional, RoleName } from "../types";
@@ -36,6 +37,7 @@ export function ProfessionalsPage({
   updateProfessional,
   deleteProfessional
 }: Props) {
+  const confirm = useConfirm();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -183,7 +185,14 @@ export function ProfessionalsPage({
                           <button className="inline-button" type="button" onClick={() => openEditModal(professional)}>
                             Editar
                           </button>
-                          <button className="inline-button danger" type="button" onClick={() => deleteProfessional(professional.id)}>
+                          <button className="inline-button danger" type="button" onClick={async () => {
+                            const confirmed = await confirm({
+                              title: "Excluir profissional",
+                              description: `Excluir ${professional.name} só é possível se não houver agendamentos vinculados. Para manter o histórico, prefira alterar o status para Inativo.`,
+                              confirmLabel: "Excluir profissional"
+                            });
+                            if (confirmed) deleteProfessional(professional.id);
+                          }}>
                             Excluir
                           </button>
                         </div>

@@ -1,10 +1,11 @@
 import { FormEvent, useMemo, useState } from "react";
+import { useConfirm } from "../components/ui/ConfirmDialog";
 import { CalendarX, CheckCircle2, ClipboardList, PlayCircle, Save } from "lucide-react";
 import { AttendanceRecordViewModal } from "../components/AttendanceRecordViewModal";
 import { CrudPanel } from "../components/CrudPanel";
 import { PageTopbar } from "../components/PageTopbar";
 import { Appointment, AppointmentStatus, FinancialStatus, MedicalRecord, Patient, Professional } from "../types";
-import { formatCurrency, formatDate, getWeekRange } from "../utils/format";
+import { formatCurrency, formatDate, getWeekRange, todayIso } from "../utils/format";
 
 type Props = {
   patients: Patient[];
@@ -55,7 +56,7 @@ const emptyForm: Omit<Appointment, "id"> = {
 };
 
 function getTodayIso() {
-  return new Date().toISOString().slice(0, 10);
+  return todayIso();
 }
 
 function createHistoryEntry(
@@ -272,6 +273,7 @@ export function SchedulePage({
   deleteAppointment,
   createMedicalRecord
 }: Props) {
+  const confirm = useConfirm();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("Diária");
@@ -743,7 +745,14 @@ export function SchedulePage({
                         >
                           Editar
                         </button>
-                        <button className="inline-button danger" type="button" onClick={() => deleteAppointment(appointment.id)}>
+                        <button className="inline-button danger" type="button" onClick={async () => {
+                          const confirmed = await confirm({
+                            title: "Excluir agendamento",
+                            description: "O agendamento e o lançamento financeiro dele serão removidos. O prontuário, se existir, é mantido sem vínculo. Para registrar que o paciente não veio, prefira o status Cancelado ou Desmarcado.",
+                            confirmLabel: "Excluir agendamento"
+                          });
+                          if (confirmed) deleteAppointment(appointment.id);
+                        }}>
                           Excluir
                         </button>
                       </div>

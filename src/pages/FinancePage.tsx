@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { CrudPanel } from "../components/CrudPanel";
 import { PageTopbar } from "../components/PageTopbar";
 import { Appointment, FinancialEntry, FinancialEntryType, FinancialStatus, Patient, Product, Professional } from "../types";
-import { formatCurrency, formatDate } from "../utils/format";
+import { formatCurrency, formatDate, todayIso } from "../utils/format";
 
 type Props = {
   patients: Patient[];
@@ -35,7 +35,7 @@ export function FinancePage({
   updateFinancialStatus,
   updateFinancialEntry
 }: Props) {
-  const currentMonth = new Date().toISOString().slice(0, 7);
+  const currentMonth = todayIso().slice(0, 7);
   const [fromDate, setFromDate] = useState(getMonthRange(currentMonth).start);
   const [toDate, setToDate] = useState(getMonthRange(currentMonth).end);
   const [typeFilter, setTypeFilter] = useState<FinancialEntryType | "Todos">("Todos");
@@ -270,7 +270,7 @@ export function FinancePage({
                               updateFinancialEntry(entry.id, {
                                 status: nextStatus,
                                 paymentMethod: entry.paymentMethod,
-                                paymentDate: nextStatus === "Pago" ? entry.paymentDate || new Date().toISOString().slice(0, 10) : entry.paymentDate,
+                                paymentDate: nextStatus === "Pago" ? entry.paymentDate || todayIso() : entry.paymentDate,
                                 paidAmount: nextStatus === "Pago" ? entry.amount : entry.paidAmount,
                                 installments: entry.installments
                               });
