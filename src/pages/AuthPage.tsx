@@ -1,22 +1,5 @@
 import { FormEvent, useState } from "react";
-import {
-  ArrowRight,
-  CalendarCheck,
-  CalendarDays,
-  ClipboardList,
-  Eye,
-  EyeOff,
-  LayoutDashboard,
-  Lock,
-  Mail,
-  Settings,
-  Sparkles,
-  TrendingUp,
-  UserRound,
-  Users,
-  UsersRound,
-  Wallet
-} from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Lock, Mail, UserRound, UsersRound } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 
@@ -86,52 +69,12 @@ export function AuthPage({ mode }: Props) {
           <img src="/stetic-soft-logo.png" alt="SteticSoft" className="auth-logo" />
           <div className="auth-brand-copy">
             <h1>
-              Gestão inteligente para sua <span className="auth-highlight">clínica</span>
+              Gestão inteligente <br className="auth-title-break" />
+              para sua <span className="auth-highlight">clínica</span>
             </h1>
             <p>Organize agendamentos, pacientes, procedimentos, profissionais e muito mais em um só lugar.</p>
           </div>
-          <div className="auth-showcase" aria-hidden="true">
-            <div className="auth-laptop-screen">
-              <div className="auth-dash">
-                <div className="auth-dash-sidebar">
-                  <span className="is-active"><LayoutDashboard size={12} /></span>
-                  <span><CalendarDays size={12} /></span>
-                  <span><Users size={12} /></span>
-                  <span><ClipboardList size={12} /></span>
-                  <span><Wallet size={12} /></span>
-                  <span><Settings size={12} /></span>
-                </div>
-                <div className="auth-dash-main">
-                  <div className="auth-dash-top">
-                    <i />
-                    <b />
-                  </div>
-                  <div className="auth-dash-tiles">
-                    <div><CalendarDays size={13} /><i /></div>
-                    <div><Users size={13} /><i /></div>
-                    <div><Sparkles size={13} /><i /></div>
-                  </div>
-                  <div className="auth-dash-chart">
-                    <i />
-                    <i />
-                    <i />
-                    <i />
-                    <i />
-                    <i />
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className="auth-laptop-base" />
-            <div className="auth-float auth-float-top">
-              <span><CalendarCheck size={16} /></span>
-              <div><i /><i /></div>
-            </div>
-            <div className="auth-float auth-float-bottom">
-              <span><TrendingUp size={16} /></span>
-              <div><i /><i /></div>
-            </div>
-          </div>
+          <img className="auth-illustration" src="/login-illustration.jpg" alt="" aria-hidden="true" />
         </aside>
 
         <div className="auth-form-panel">
