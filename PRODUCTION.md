@@ -51,7 +51,12 @@ npm run prisma:seed
 ## Usuários
 
 O cadastro público (`/cadastro` e `/api/auth/register`) está desativado. Para criar ou redefinir
-um usuário, rode o seed com `ADMIN_EMAIL` e `ADMIN_PASSWORD` apontando para o banco desejado.
+o administrador:
+
+- Pela Vercel: defina `ADMIN_EMAIL` e `ADMIN_PASSWORD` (mínimo 8 caracteres) em Production e faça
+  um redeploy. O build roda o seed depois das migrations. Depois de entrar, remova as duas variáveis,
+  senão a senha volta para esse valor a cada deploy.
+- Localmente: rode `npm run prisma:seed` com as mesmas variáveis apontando para o banco desejado.
 
 ## Migrations
 
