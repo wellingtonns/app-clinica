@@ -196,14 +196,7 @@ function App() {
               </PublicRoute>
             }
           />
-          <Route
-            path="/cadastro"
-            element={
-              <PublicRoute>
-                <AuthPage mode="register" />
-              </PublicRoute>
-            }
-          />
+          <Route path="/cadastro" element={<Navigate to="/login" replace />} />
           <Route path="/esqueci-senha" element={<PublicRoute><PasswordResetPage mode="request" /></PublicRoute>} />
           <Route path="/redefinir-senha" element={<PublicRoute><PasswordResetPage mode="reset" /></PublicRoute>} />
           <Route path="/*" element={<ProtectedApp />} />

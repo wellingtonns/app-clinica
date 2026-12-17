@@ -57,12 +57,6 @@ function errorPayload(message, error, context = {}) {
   };
 }
 
-function empty(res, status) {
-  res.statusCode = status;
-  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
-  res.end();
-}
-
 function readBody(req) {
   return new Promise((resolve, reject) => {
     if (req.body) {
@@ -83,18 +77,6 @@ function readBody(req) {
     });
     req.on("error", reject);
   });
-}
-
-function toArray(value) {
-  return Array.isArray(value) ? value : [];
-}
-
-function isCompleteClinicStatePayload(value) {
-  return Boolean(
-    value &&
-      typeof value === "object" &&
-      clinicStateCollections.every((collection) => Array.isArray(value[collection]))
-  );
 }
 
 const patientSelect = {
@@ -265,39 +247,6 @@ const medicalRecordSelect = {
   createdAt: true,
   updatedAt: true
 };
-
-function paymentFromAppointment(appointment) {
-  const status = appointment.paymentStatus ?? "Pendente";
-  const paidAmount = status === "Pago" ? appointment.price : status === "Parcial" ? appointment.paidAmount ?? 0 : 0;
-
-  return {
-    id: `PAY-${appointment.id}`,
-    appointmentId: appointment.id,
-    status,
-    method: appointment.paymentMethod ?? "",
-    paymentDate: appointment.paymentDate ?? "",
-    amount: appointment.price ?? 0,
-    paidAmount,
-    balanceAmount: Math.max((appointment.price ?? 0) - paidAmount, 0),
-    installments: appointment.installments ?? null
-  };
-}
-
-function stockMovementFromProduct(product) {
-  const quantity = product.stock ?? 0;
-  const unitCost = product.unitCost ?? 0;
-
-  return {
-    id: `STK-${product.id}`,
-    productId: product.id,
-    type: "Entrada",
-    quantity,
-    unitCost,
-    totalCost: quantity * unitCost,
-    date: product.purchaseDate || new Date().toISOString().slice(0, 10),
-    description: `Estoque atual: ${product.name}`
-  };
-}
 
 function clinicScopeCollections(scope) {
   if (scope === "full") {
@@ -510,11 +459,6 @@ function clearClinicStateCache() {
   clinicStateCache.data = null;
   clinicStateCache.expiresAt = 0;
   clinicStateCache.promise = null;
-}
-
-async function createMany(tx, model, data) {
-  if (!data.length) return;
-  await tx[model].createMany({ data });
 }
 
 function toNumber(value, fallback = 0) {
@@ -852,53 +796,6 @@ async function mutateResource(req, res, clinicId) {
   }
 }
 
-async function replaceClinicState(state) {
-  const patients = toArray(state.patients);
-  const products = toArray(state.products);
-  const professionals = toArray(state.professionals);
-  const appointments = toArray(state.appointments);
-  const financialEntries = toArray(state.financialEntries);
-  const anamneses = toArray(state.anamneses);
-  const contracts = toArray(state.contracts);
-  const procedures = toArray(state.procedures);
-  const patientFiles = toArray(state.patientFiles);
-  const medicalRecords = toArray(state.medicalRecords);
-
-  await prisma.$transaction(async (tx) => {
-    await tx.stockMovement.deleteMany();
-    await tx.financialEntry.deleteMany();
-    await tx.payment.deleteMany();
-    await tx.medicalRecord.deleteMany();
-    await tx.appointment.deleteMany();
-    await tx.patientFileRecord.deleteMany();
-    await tx.procedureRecord.deleteMany();
-    await tx.contractRecord.deleteMany();
-    await tx.anamnesisRecord.deleteMany();
-    await tx.product.deleteMany();
-    await tx.professional.deleteMany();
-    await tx.patient.deleteMany();
-
-    const sanitizedPatients = patients.map(sanitizePatient);
-    const sanitizedProfessionals = professionals.map(sanitizeProfessional);
-    const sanitizedProducts = products.map(sanitizeProduct);
-    const sanitizedAppointments = appointments.map(sanitizeAppointment);
-    const sanitizedFinancialEntries = financialEntries.map(sanitizeFinancialEntry);
-
-    await createMany(tx, "patient", sanitizedPatients);
-    await createMany(tx, "professional", sanitizedProfessionals);
-    await createMany(tx, "product", sanitizedProducts);
-    await createMany(tx, "appointment", sanitizedAppointments);
-    await createMany(tx, "payment", sanitizedAppointments.map(paymentFromAppointment));
-    await createMany(tx, "financialEntry", sanitizedFinancialEntries);
-    await createMany(tx, "stockMovement", sanitizedProducts.map(stockMovementFromProduct));
-    await createMany(tx, "anamnesisRecord", anamneses.map(sanitizeAnamnesis));
-    await createMany(tx, "contractRecord", contracts.map(sanitizeContract));
-    await createMany(tx, "procedureRecord", procedures.map(sanitizeProcedure));
-    await createMany(tx, "patientFileRecord", patientFiles.map(sanitizePatientFile));
-    await createMany(tx, "medicalRecord", medicalRecords.map(sanitizeMedicalRecord));
-  });
-}
-
 export default async function handler(req, res) {
   try {
     const session = verifySessionToken(getSessionToken(req));
@@ -916,28 +813,7 @@ export default async function handler(req, res) {
       return json(res, 200, await getClinicStateWithRedis(req, clinicId));
     }
 
-    if (req.method === "PUT") {
-      const body = await readBody(req);
-      if (!isCompleteClinicStatePayload(body)) {
-        return json(res, 400, { error: "Payload de dados da clínica incompleto." });
-      }
-
-      try {
-        await replaceClinicState(body);
-      } catch (error) {
-        console.error("[clinic:replace] Failed to persist clinic state", {
-          collections: Object.fromEntries(clinicStateCollections.map((collection) => [collection, toArray(body[collection]).length])),
-          error
-        });
-        return json(res, 500, errorPayload("Não foi possível salvar os dados da clínica.", error, { endpoint: "/api/clinic", method: "PUT" }));
-      }
-
-      clearClinicStateCache();
-      await invalidateClinicCache(clinicId, "all");
-      return empty(res, 204);
-    }
-
-    res.setHeader("Allow", "GET, POST, PUT, PATCH, DELETE");
+    res.setHeader("Allow", "GET");
     return json(res, 405, { error: "Método não permitido." });
   } catch (error) {
     clearClinicStateCache();

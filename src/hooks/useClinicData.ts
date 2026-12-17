@@ -494,20 +494,6 @@ async function fetchClinicData(scopeOptions: { scope: string; id?: string }) {
   return clinicDataFetchPromise;
 }
 
-async function saveClinicData(data: PersistedClinicData) {
-  const response = await fetch("/api/clinic", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    cache: "no-store",
-    body: JSON.stringify(data)
-  });
-
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null);
-    const debugMessage = payload?.debug?.message ? ` Detalhe: ${payload.debug.message}` : "";
-    throw new Error(`${payload?.error ?? "Não foi possível salvar os dados."}${debugMessage}`);
-  }
-}
 
 async function mutateClinicResource(resource: string, method: "POST" | "PUT" | "DELETE", body?: unknown, id?: string) {
   const params = new URLSearchParams({ resource });
@@ -576,7 +562,7 @@ export function useClinicData() {
 
   const setPersistedData = (
     updater: (current: PersistedClinicData) => PersistedClinicData,
-    mutation?: () => Promise<void>
+    mutation: () => Promise<void>
   ) => {
     if (!canPersistClinicData()) return false;
 
@@ -584,7 +570,7 @@ export function useClinicData() {
       const next = withSyncedFinancialEntries(updater(current));
       const previous = current;
       markClinicDataVersion();
-      void (mutation ? mutation() : saveClinicData(next))
+      void mutation()
         .then(() => fetchClinicData(clinicScope))
         .then((freshData) => {
           const normalized = withSyncedFinancialEntries(normalizeClinicData(freshData));

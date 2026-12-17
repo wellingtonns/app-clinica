@@ -179,10 +179,9 @@ export function AuthPage({ mode }: Props) {
             {isLogin ? <p className="auth-switch"><Link to="/esqueci-senha">Esqueci minha senha</Link></p> : null}
           </form>
 
-          <p className="auth-switch">
-            {isLogin ? "Ainda não tem conta? " : "Já tem uma conta? "}
-            <Link to={isLogin ? "/cadastro" : "/login"}>{isLogin ? "Criar cadastro" : "Entrar"}</Link>
-          </p>
+          {isLogin ? (
+            <p className="auth-switch">Ainda não tem acesso? Solicite ao administrador da clínica.</p>
+          ) : null}
         </div>
       </section>
       <footer className="auth-footer">© 2026 SteticSoft. Todos os direitos reservados.</footer>

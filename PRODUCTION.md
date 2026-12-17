@@ -48,6 +48,16 @@ npm run prisma:seed
 
 5. Fazer deploy na Vercel.
 
+## Usuários
+
+O cadastro público (`/cadastro` e `/api/auth/register`) está desativado. Para criar ou redefinir
+um usuário, rode o seed com `ADMIN_EMAIL` e `ADMIN_PASSWORD` apontando para o banco desejado.
+
+## Migrations
+
+O build da Vercel só roda `prisma migrate deploy` quando `VERCEL_ENV=production`. Deploys de
+Preview não aplicam migrations. Mesmo assim, configure em Preview um banco separado do de produção.
+
 ## Build
 
 O build já executa `prisma generate` antes do Vite:

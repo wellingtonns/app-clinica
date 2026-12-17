@@ -1,5 +1,5 @@
 {
-  "buildCommand": "npm run prisma:deploy && npm run build",
+  "buildCommand": "if [ \"$VERCEL_ENV\" = \"production\" ]; then npm run prisma:deploy; fi && npm run build",
   "outputDirectory": "dist",
   "rewrites": [
     {
