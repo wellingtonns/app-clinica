@@ -26,12 +26,7 @@ const apiRoutes = [
   { pattern: /^\/api\/health\/?$/, file: "health.js" },
   { pattern: /^\/api\/clinic\/?$/, file: "clinic.js" },
   { pattern: /^\/api\/blob\/([^/]+)\/?$/, file: "blob/[action].js", param: "action" },
-  { pattern: /^\/api\/auth\/login\/?$/, file: "auth/login.js" },
-  { pattern: /^\/api\/auth\/logout\/?$/, file: "auth/logout.js" },
-  { pattern: /^\/api\/auth\/me\/?$/, file: "auth/me.js" },
-  { pattern: /^\/api\/auth\/register\/?$/, file: "auth/register.js" },
-  { pattern: /^\/api\/auth\/forgot-password\/?$/, file: "auth/forgot-password.js" },
-  { pattern: /^\/api\/auth\/reset-password\/?$/, file: "auth/reset-password.js" },
+  { pattern: /^\/api\/auth\/([^/]+)\/?$/, file: "auth/[action].js", param: "action" },
   { pattern: /^\/api\/patients\/([^/]+)\/history\/?$/, file: "patients/[id]/history.js", param: "id" },
   {
     pattern: /^\/api\/patients\/([^/]+)\/attendance-history\/?$/,
