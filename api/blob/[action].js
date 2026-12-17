@@ -1,9 +1,28 @@
 import { get, put } from "@vercel/blob";
 import { Readable } from "node:stream";
-import { getSessionToken, verifySessionToken } from "../auth/_utils.js";
+import { requireClinicContext } from "../_lib/session.js";
+
+// Arquivos gravados antes do multi-clínica ficaram em patients/... e pertencem à clínica principal.
+const legacyClinicId = "clinic_principal";
 
 const allowedFolders = new Set(["anamneses", "contracts", "procedures", "patient-files"]);
 const maxUploadSizeBytes = 3 * 1024 * 1024;
+
+// Só tipos usados pela ficha do paciente. HTML/SVG/JS ficam de fora: servidos no domínio do app,
+// executariam script com a sessão de quem abrisse o arquivo (XSS armazenado).
+const allowedMimeTypes = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+  "application/pdf",
+  "text/plain",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+]);
+const inlineMimeTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"]);
 
 function json(res, status, payload) {
   res.statusCode = status;
@@ -90,7 +109,7 @@ function pipeBody(body, res) {
   res.end(body);
 }
 
-async function uploadFile(req, res) {
+async function uploadFile(req, res, ctx) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return json(res, 405, { error: "Método não permitido." });
@@ -100,7 +119,11 @@ async function uploadFile(req, res) {
     return json(res, 500, { error: "Blob não configurado. Conecte o store e configure BLOB_READ_WRITE_TOKEN." });
   }
 
+  if (!ctx.can("clinical:write")) return json(res, 403, { error: "Você não tem permissão para enviar arquivos." });
+
   const body = await readBody(req);
+  // O isolamento vem do prefixo clinics/<clinicId>/; o paciente pode ainda não estar salvo (cadastro novo).
+  const clinicId = ctx.clinicId;
   const parsed = parseDataUrl(body.dataUrl);
   const fileName = sanitizePathPart(body.fileName, "arquivo");
   const patientId = sanitizePathPart(body.patientId, "sem-paciente");
@@ -111,8 +134,12 @@ async function uploadFile(req, res) {
     return json(res, 413, { error: "Arquivo maior que 3 MB. Reduza o tamanho antes de enviar." });
   }
 
-  const contentType = String(body.mimeType || parsed.mimeType || "application/octet-stream");
-  const pathname = `patients/${patientId}/${folder}/${Date.now()}-${fileName}`;
+  const contentType = String(body.mimeType || parsed.mimeType || "").toLowerCase().split(";")[0].trim();
+  if (!allowedMimeTypes.has(contentType)) {
+    return json(res, 415, { error: "Tipo de arquivo não permitido. Envie imagem, PDF, TXT ou DOC/DOCX." });
+  }
+
+  const pathname = `clinics/${sanitizePathPart(clinicId, "sem-clinica")}/patients/${patientId}/${folder}/${Date.now()}-${fileName}`;
   const blob = await put(pathname, parsed.buffer, {
     access: "private",
     addRandomSuffix: true,
@@ -136,28 +163,40 @@ async function uploadFile(req, res) {
   });
 }
 
-async function readFile(req, res) {
+function belongsToClinic(pathname, clinicId) {
+  if (pathname.includes("..")) return false;
+  if (pathname.startsWith(`clinics/${clinicId}/`)) return true;
+  return clinicId === legacyClinicId && pathname.startsWith("patients/");
+}
+
+async function readFile(req, res, ctx) {
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.setHeader("Allow", "GET, HEAD");
     return json(res, 405, { error: "Método não permitido." });
   }
 
   const pathname = getQuery(req, "pathname");
-  if (!pathname || !pathname.startsWith("patients/")) {
-    return json(res, 400, { error: "Arquivo não informado." });
-  }
+  if (!ctx.can("clinical:read")) return json(res, 403, { error: "Você não tem permissão para ver arquivos." });
+  if (!pathname) return json(res, 400, { error: "Arquivo não informado." });
+  // Mesmo status de "não encontrado" para arquivo de outra clínica: não revela que ele existe.
+  if (!belongsToClinic(pathname, ctx.clinicId)) return json(res, 404, { error: "Arquivo não encontrado." });
 
   const blob = await get(pathname, { access: "private" });
   if (!blob) return json(res, 404, { error: "Arquivo não encontrado." });
 
-  const contentType = blob.contentType || "application/octet-stream";
-  const disposition = getQuery(req, "download")
-    ? `attachment; filename="${encodeURIComponent(pathname.split("/").pop() || "arquivo")}"`
-    : "inline";
+  const storedType = String(blob.contentType || "").toLowerCase().split(";")[0].trim();
+  // Tipos fora da lista são sempre baixados, nunca renderizados no navegador.
+  const canRenderInline = inlineMimeTypes.has(storedType) && !getQuery(req, "download");
+  const contentType = canRenderInline ? storedType : "application/octet-stream";
+  const disposition = canRenderInline
+    ? "inline"
+    : `attachment; filename="${encodeURIComponent(pathname.split("/").pop() || "arquivo")}"`;
 
   res.statusCode = 200;
   res.setHeader("Content-Type", contentType);
   res.setHeader("Content-Disposition", disposition);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
   res.setHeader("Cache-Control", "private, max-age=300");
   if (blob.etag) res.setHeader("ETag", blob.etag);
   if (blob.size) res.setHeader("Content-Length", String(blob.size));
@@ -172,12 +211,12 @@ async function readFile(req, res) {
 
 export default async function handler(req, res) {
   try {
-    const session = verifySessionToken(getSessionToken(req));
-    if (!session?.sub) return json(res, 401, { error: "Sessão não encontrada." });
+    const ctx = await requireClinicContext(req, res);
+    if (!ctx) return;
 
     const action = getAction(req);
-    if (action === "upload") return uploadFile(req, res);
-    if (action === "file") return readFile(req, res);
+    if (action === "upload") return await uploadFile(req, res, ctx);
+    if (action === "file") return await readFile(req, res, ctx);
 
     return json(res, 404, { error: "Rota não encontrada." });
   } catch (error) {

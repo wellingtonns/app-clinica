@@ -1,6 +1,9 @@
 import { safeRedisDel, safeRedisGet, safeRedisSet } from "./redis.js";
+import { CLINIC_ROLES } from "./roles.js";
 
-const cachePrefix = "steticsoft:clinic";
+// Cache das leituras do /api/clinic no Redis (opcional).
+// Chave: clínica + papel (cada papel enxerga coleções diferentes) + escopo da tela.
+const cachePrefix = "steticsoft:v2:clinic";
 
 const scopeTtlSeconds = {
   dashboard: 60,
@@ -8,37 +11,35 @@ const scopeTtlSeconds = {
   appointments: 60,
   products: 60,
   professionals: 60,
-  procedures: 60,
   finance: 60,
-  medicalRecords: 30,
   full: 30
 };
 
 const resourceScopes = {
-  patients: ["patients", "dashboard", "appointments", "finance", "medicalRecords", "full"],
-  appointments: ["appointments", "dashboard", "patients", "finance", "medicalRecords", "full"],
+  patients: ["patients", "dashboard", "appointments", "finance", "full"],
+  appointments: ["appointments", "dashboard", "patients", "finance", "full"],
   products: ["products", "dashboard", "finance", "full"],
-  professionals: ["professionals", "appointments", "dashboard", "full"],
-  procedures: ["procedures", "appointments", "finance", "dashboard", "patients", "full"],
-  patientFiles: ["patients", "medicalRecords", "dashboard", "full"],
-  anamneses: ["patients", "medicalRecords", "dashboard", "full"],
-  contracts: ["patients", "medicalRecords", "dashboard", "full"],
-  medicalRecords: ["medicalRecords", "patients", "appointments", "dashboard", "full"],
-  financialEntries: ["finance", "dashboard", "full"],
-  finance: ["finance", "dashboard", "full"],
-  all: ["dashboard", "patients", "appointments", "products", "professionals", "procedures", "finance", "medicalRecords", "full"]
+  professionals: ["professionals", "appointments", "dashboard", "patients", "finance", "full"],
+  procedures: ["patients", "dashboard", "full"],
+  patientFiles: ["patients", "full"],
+  anamneses: ["patients", "dashboard", "full"],
+  contracts: ["patients", "full"],
+  medicalRecords: ["patients", "appointments", "full"],
+  financialEntries: ["finance", "dashboard", "full"]
 };
 
-function sanitizeCachePart(value) {
-  return encodeURIComponent(String(value ?? "default"));
+const allScopes = ["dashboard", "patients", "appointments", "products", "professionals", "finance", "full"];
+
+function part(value) {
+  return encodeURIComponent(String(value ?? ""));
 }
 
 export function normalizeClinicScope(scope) {
   return scope === "all" ? "full" : scope || "full";
 }
 
-export function getClinicCacheKey(clinicId, scope) {
-  return `${cachePrefix}:${sanitizeCachePart(clinicId)}:${normalizeClinicScope(scope)}`;
+export function getClinicCacheKey(clinicId, role, scope) {
+  return `${cachePrefix}:${part(clinicId)}:${part(role)}:${normalizeClinicScope(scope)}`;
 }
 
 export function getClinicCacheTtl(scope) {
@@ -46,20 +47,23 @@ export function getClinicCacheTtl(scope) {
   return scopeTtlSeconds[normalizeClinicScope(scope)] ?? 30;
 }
 
-export async function getClinicCache(clinicId, scope) {
-  return safeRedisGet(getClinicCacheKey(clinicId, scope));
+export async function getClinicCache(clinicId, role, scope) {
+  return safeRedisGet(getClinicCacheKey(clinicId, role, scope));
 }
 
-export async function setClinicCache(clinicId, scope, data, ttlSeconds = getClinicCacheTtl(scope)) {
-  await safeRedisSet(getClinicCacheKey(clinicId, scope), data, ttlSeconds);
+export async function setClinicCache(clinicId, role, scope, data) {
+  await safeRedisSet(getClinicCacheKey(clinicId, role, scope), data, getClinicCacheTtl(scope));
 }
 
-export async function invalidateClinicCache(clinicId, resource, extraData = {}) {
-  const scopes = new Set(resourceScopes[resource] ?? ["dashboard", "full", resource, "patients", "appointments", "finance"]);
+// Invalida os escopos afetados para todos os papéis da clínica.
+export async function invalidateClinicCache(clinicId, resource, record = {}) {
+  const scopes = new Set(resourceScopes[resource] ?? allScopes);
+  if (record?.patientId) scopes.add(`patient-detail:${record.patientId}`);
+  if (resource === "patients" && record?.id) scopes.add(`patient-detail:${record.id}`);
 
-  if (extraData.patientId) {
-    scopes.add(`patient-detail:${extraData.patientId}`);
+  const keys = [];
+  for (const role of CLINIC_ROLES) {
+    for (const scope of scopes) keys.push(getClinicCacheKey(clinicId, role, scope));
   }
-
-  await safeRedisDel(Array.from(scopes).map((scope) => getClinicCacheKey(clinicId, scope)));
+  await safeRedisDel(keys);
 }

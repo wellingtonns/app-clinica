@@ -1,823 +1,394 @@
 import { prisma } from "./_prisma.js";
-import { getSessionToken, verifySessionToken } from "./auth/_utils.js";
+import { writeAudit } from "./_lib/audit.js";
+import { getClinicCache, invalidateClinicCache, normalizeClinicScope, setClinicCache } from "./_lib/clinicCache.js";
 import {
-  getClinicCache,
-  getClinicCacheTtl,
-  invalidateClinicCache,
-  normalizeClinicScope,
-  setClinicCache
-} from "./_lib/clinicCache.js";
+  anamnesisSelect,
+  appointmentSelect,
+  contractSelect,
+  financialEntrySelect,
+  medicalRecordSelect,
+  patientFileSelect,
+  patientSelect,
+  procedureSelect,
+  productSelect,
+  professionalSelect,
+  sanitizeAnamnesis,
+  sanitizeAppointment,
+  sanitizeContract,
+  sanitizeFinancialEntry,
+  sanitizeMedicalRecord,
+  sanitizePatient,
+  sanitizePatientFile,
+  sanitizeProcedure,
+  sanitizeProduct,
+  sanitizeProfessional
+} from "./_lib/clinicModels.js";
+import { HttpError, getQuery, handleError, json, methodNotAllowed, readBody } from "./_lib/http.js";
+import { resourcePermissions } from "./_lib/roles.js";
+import { requireClinicContext } from "./_lib/session.js";
+import { createValidator, isIsoDate, isTime, isValidCpf, isValidEmail, onlyDigits, timeToMinutes } from "./_lib/validation.js";
 
-const globalForClinicCache = globalThis;
-const clinicStateCacheTtlMs = 0;
+// Todas as leituras e gravações deste arquivo são filtradas pelo clinicId da sessão (ctx.clinicId).
+// Nenhum clinicId enviado pelo navegador é aceito.
 
-const clinicStateCache =
-  globalForClinicCache.softSteticClinicStateCache ?? {
-    data: null,
-    expiresAt: 0,
-    promise: null
-  };
+const collections = {
+  patients: { model: "patient", select: patientSelect, sanitize: sanitizePatient, orderBy: { fullName: "asc" }, label: "paciente" },
+  products: { model: "product", select: productSelect, sanitize: sanitizeProduct, orderBy: { name: "asc" }, label: "produto" },
+  professionals: { model: "professional", select: professionalSelect, sanitize: sanitizeProfessional, orderBy: { name: "asc" }, label: "profissional" },
+  anamneses: {
+    model: "anamnesisRecord",
+    select: anamnesisSelect,
+    sanitize: sanitizeAnamnesis,
+    orderBy: [{ patientId: "asc" }, { version: "asc" }],
+    byPatient: true,
+    label: "anamnese"
+  },
+  contracts: {
+    model: "contractRecord",
+    select: contractSelect,
+    sanitize: sanitizeContract,
+    orderBy: [{ patientId: "asc" }, { version: "asc" }],
+    byPatient: true,
+    label: "contrato"
+  },
+  procedures: {
+    model: "procedureRecord",
+    select: procedureSelect,
+    sanitize: sanitizeProcedure,
+    orderBy: [{ date: "desc" }, { name: "asc" }],
+    byPatient: true,
+    label: "procedimento"
+  },
+  patientFiles: { model: "patientFileRecord", select: patientFileSelect, sanitize: sanitizePatientFile, orderBy: { id: "asc" }, byPatient: true, label: "arquivo" },
+  appointments: {
+    model: "appointment",
+    select: appointmentSelect,
+    sanitize: sanitizeAppointment,
+    orderBy: [{ date: "asc" }, { time: "asc" }],
+    label: "agendamento"
+  },
+  medicalRecords: {
+    model: "medicalRecord",
+    select: medicalRecordSelect,
+    sanitize: sanitizeMedicalRecord,
+    orderBy: [{ date: "desc" }, { startedAt: "desc" }],
+    byPatient: true,
+    label: "prontuário"
+  },
+  financialEntries: {
+    model: "financialEntry",
+    select: financialEntrySelect,
+    sanitize: sanitizeFinancialEntry,
+    orderBy: [{ date: "desc" }, { description: "asc" }],
+    label: "lançamento"
+  }
+};
 
-globalForClinicCache.softSteticClinicStateCache = clinicStateCache;
+const collectionNames = Object.keys(collections);
 
-const clinicStateCollections = [
-  "patients",
-  "products",
-  "professionals",
-  "anamneses",
-  "contracts",
-  "procedures",
-  "patientFiles",
-  "appointments",
-  "medicalRecords",
-  "financialEntries"
-];
+const scopeCollections = {
+  full: collectionNames,
+  dashboard: ["patients", "products", "professionals", "anamneses", "appointments", "financialEntries"],
+  patients: ["patients", "professionals", "anamneses", "contracts", "procedures", "medicalRecords"],
+  "patient-detail": ["patients", "professionals", "anamneses", "contracts", "procedures", "patientFiles", "medicalRecords"],
+  appointments: ["patients", "professionals", "appointments", "medicalRecords"],
+  finance: ["patients", "products", "professionals", "appointments", "financialEntries"],
+  products: ["products"],
+  professionals: ["professionals"]
+};
 
-function json(res, status, payload, cacheControl = "no-store, no-cache, must-revalidate, proxy-revalidate") {
-  res.statusCode = status;
-  res.setHeader("Content-Type", "application/json");
-  res.setHeader("Cache-Control", cacheControl);
-  res.end(JSON.stringify(payload));
+// Campos que referenciam outros registros: precisam pertencer à mesma clínica.
+const references = {
+  patientId: { model: "patient", message: "Paciente não encontrado nesta clínica." },
+  professionalId: { model: "professional", message: "Profissional não encontrado nesta clínica." },
+  appointmentId: { model: "appointment", message: "Agendamento não encontrado nesta clínica." },
+  productId: { model: "product", message: "Produto não encontrado nesta clínica." }
+};
+
+// Status que ocupam o horário do profissional (mesma regra da tela de agenda).
+const blockingAppointmentStatuses = ["Agendado", "Confirmado", "Em atendimento", "Finalizado", "Concluído", "Realizado"];
+const appointmentStatuses = [...blockingAppointmentStatuses, "Desmarcado", "Cancelado"];
+const financialStatuses = ["Pago", "Pendente", "Parcial", "Cancelado"];
+const paymentFields = ["paymentStatus", "paymentMethod", "paymentDate", "paidAmount", "installments"];
+
+const idPattern = /^[A-Za-z0-9_-]{1,100}$/;
+
+function createRecordId(resource) {
+  return `${resource.slice(0, 3).toUpperCase()}-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
 }
 
-function errorPayload(message, error, context = {}) {
-  const isProduction = process.env.NODE_ENV === "production";
-  return {
-    error: message,
-    ...(isProduction
-      ? {}
-      : {
-          debug: {
-            ...context,
-            code: error?.code,
-            message: error?.message,
-            meta: error?.meta
-          }
-        })
-  };
+function readableCollections(ctx, scope) {
+  const requested = scopeCollections[scope] ?? collectionNames;
+  return requested.filter((name) => ctx.can(resourcePermissions[name].read));
 }
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    if (req.body) {
-      resolve(typeof req.body === "string" ? JSON.parse(req.body) : req.body);
-      return;
-    }
+async function loadClinicState(ctx, scope, patientId) {
+  const enabled = new Set(readableCollections(ctx, scope));
+  const isPatientDetail = scope === "patient-detail" && patientId;
 
-    let raw = "";
-    req.on("data", (chunk) => {
-      raw += chunk;
-    });
-    req.on("end", () => {
-      try {
-        resolve(raw ? JSON.parse(raw) : {});
-      } catch (error) {
-        reject(error);
-      }
-    });
-    req.on("error", reject);
-  });
-}
+  const entries = await Promise.all(
+    collectionNames.map(async (name) => {
+      if (!enabled.has(name)) return [name, []];
+      const config = collections[name];
+      const where = { clinicId: ctx.clinicId };
+      if (isPatientDetail && name === "patients") where.id = patientId;
+      if (isPatientDetail && config.byPatient) where.patientId = patientId;
 
-const patientSelect = {
-  id: true,
-  fullName: true,
-  birthDate: true,
-  cpf: true,
-  phone: true,
-  email: true,
-  address: true,
-  generalObservations: true,
-  allergySummary: true,
-  restrictionSummary: true,
-  status: true,
-  createdAt: true,
-  updatedAt: true
-};
-
-const productSelect = {
-  id: true,
-  name: true,
-  category: true,
-  sku: true,
-  batch: true,
-  expiry: true,
-  price: true,
-  stock: true,
-  minimumStock: true,
-  unit: true,
-  unitCost: true,
-  purchaseDate: true,
-  supplier: true,
-  description: true
-};
-
-const professionalSelect = {
-  id: true,
-  name: true,
-  specialty: true,
-  role: true,
-  commissionRate: true,
-  nextShift: true,
-  phone: true,
-  email: true,
-  council: true,
-  status: true
-};
-
-const appointmentSelect = {
-  id: true,
-  patientId: true,
-  professionalId: true,
-  procedure: true,
-  date: true,
-  time: true,
-  originalDate: true,
-  originalTime: true,
-  rescheduleReason: true,
-  isRescheduled: true,
-  durationMinutes: true,
-  status: true,
-  paymentStatus: true,
-  paymentMethod: true,
-  paymentDate: true,
-  paidAmount: true,
-  installments: true,
-  notes: true,
-  price: true,
-  history: true,
-  attendanceStartedAt: true,
-  attendanceFinishedAt: true,
-  attendanceDurationMinutes: true,
-  attendanceProcedureDescription: true,
-  attendanceProductsUsed: true,
-  attendanceClinicalNotes: true,
-  attendancePostProcedureRecommendations: true,
-  attendanceNextReturn: true,
-  attendanceEvolution: true
-};
-
-const financialEntrySelect = {
-  id: true,
-  type: true,
-  appointmentId: true,
-  productId: true,
-  patientId: true,
-  procedure: true,
-  productName: true,
-  description: true,
-  date: true,
-  amount: true,
-  paidAmount: true,
-  balanceAmount: true,
-  status: true,
-  paymentMethod: true,
-  paymentDate: true,
-  installments: true,
-  source: true
-};
-
-const anamnesisSelect = {
-  id: true,
-  patientId: true,
-  version: true,
-  createdAt: true,
-  updatedAt: true,
-  updatedBy: true,
-  healthHistory: true,
-  priorDiseases: true,
-  surgeries: true,
-  treatments: true,
-  allergies: true,
-  medications: true,
-  habits: true,
-  mainComplaint: true,
-  professionalObservations: true,
-  checkboxes: true,
-  attachments: true
-};
-
-const contractSelect = {
-  id: true,
-  patientId: true,
-  version: true,
-  contractType: true,
-  signedAt: true,
-  observations: true,
-  file: true,
-  uploadedAt: true
-};
-
-const procedureSelect = {
-  id: true,
-  patientId: true,
-  name: true,
-  procedureType: true,
-  date: true,
-  professionalId: true,
-  observations: true,
-  photos: true
-};
-
-const patientFileSelect = {
-  id: true,
-  patientId: true,
-  category: true,
-  description: true,
-  file: true
-};
-
-const medicalRecordSelect = {
-  id: true,
-  patientId: true,
-  appointmentId: true,
-  professionalId: true,
-  date: true,
-  scheduledTime: true,
-  status: true,
-  procedure: true,
-  startedAt: true,
-  finishedAt: true,
-  durationMinutes: true,
-  clinicalNotes: true,
-  recommendations: true,
-  productsUsed: true,
-  nextReturn: true,
-  evolution: true,
-  createdAt: true,
-  updatedAt: true
-};
-
-function clinicScopeCollections(scope) {
-  if (scope === "full") {
-    return new Set(clinicStateCollections);
-  }
-
-  if (scope === "dashboard") {
-    return new Set(["patients", "products", "professionals", "anamneses", "appointments", "financialEntries"]);
-  }
-
-  if (scope === "patients") {
-    return new Set(["patients", "professionals", "anamneses", "contracts", "procedures", "medicalRecords"]);
-  }
-
-  if (scope === "patient-detail") {
-    return new Set(["patients", "professionals", "anamneses", "contracts", "procedures", "patientFiles", "medicalRecords"]);
-  }
-
-  if (scope === "appointments") {
-    return new Set(["patients", "professionals", "appointments", "medicalRecords"]);
-  }
-
-  if (scope === "finance") {
-    return new Set(["patients", "products", "professionals", "appointments", "financialEntries"]);
-  }
-
-  if (scope === "products") {
-    return new Set(["products"]);
-  }
-
-  if (scope === "professionals") {
-    return new Set(["professionals"]);
-  }
-
-  return new Set(clinicStateCollections);
-}
-
-function isCollectionEnabled(collections, name) {
-  return collections.has(name);
-}
-
-async function timedQuery(label, callback) {
-  const startedAt = Date.now();
-  try {
-    return await callback();
-  } finally {
-    console.log(`[clinic:get] ${label} ${Date.now() - startedAt}ms`);
-  }
-}
-
-async function getClinicState(options = {}) {
-  const now = Date.now();
-  const scope = options.scope ?? "all";
-
-  if (scope !== "all" && scope !== "full") {
-    return loadClinicStateFromDatabase(options);
-  }
-
-  if (clinicStateCache.data && clinicStateCache.expiresAt > now) {
-    return clinicStateCache.data;
-  }
-
-  if (clinicStateCache.promise) {
-    return clinicStateCache.promise;
-  }
-
-  clinicStateCache.promise = loadClinicStateFromDatabase(options)
-    .then((state) => {
-      clinicStateCache.data = state;
-      clinicStateCache.expiresAt = Date.now() + clinicStateCacheTtlMs;
-      return state;
+      const rows = await prisma[config.model].findMany({ where, select: config.select, orderBy: config.orderBy });
+      return [name, rows];
     })
-    .finally(() => {
-      clinicStateCache.promise = null;
+  );
+
+  const state = Object.fromEntries(entries);
+  state.procedures = state.procedures.map((procedure) => ({ ...procedure, professionalId: procedure.professionalId ?? "" }));
+  state.medicalRecords = state.medicalRecords.map((record) => ({
+    ...record,
+    appointmentId: record.appointmentId ?? undefined,
+    professionalId: record.professionalId ?? undefined
+  }));
+  return state;
+}
+
+async function getClinicState(req, ctx) {
+  const scope = normalizeClinicScope(getQuery(req, "scope") || "full");
+  const patientId = getQuery(req, "id");
+  if (!scopeCollections[scope]) throw new HttpError(400, "Escopo inválido.");
+  if (patientId && !idPattern.test(patientId)) throw new HttpError(400, "Paciente inválido.");
+
+  const cacheScope = scope === "patient-detail" && patientId ? `patient-detail:${patientId}` : scope;
+  const cached = await getClinicCache(ctx.clinicId, ctx.role, cacheScope);
+  if (cached) return cached;
+
+  const state = await loadClinicState(ctx, scope, patientId);
+  await setClinicCache(ctx.clinicId, ctx.role, cacheScope, state);
+  return state;
+}
+
+async function assertReferencesInClinic(data, clinicId) {
+  for (const [field, reference] of Object.entries(references)) {
+    const value = data[field];
+    if (value === undefined || value === null || value === "") continue;
+    const found = await prisma[reference.model].findFirst({ where: { id: String(value), clinicId }, select: { id: true } });
+    if (!found) throw new HttpError(400, reference.message);
+  }
+}
+
+function validationError(errors) {
+  const firstMessage = Object.values(errors)[0];
+  const error = new HttpError(400, firstMessage);
+  error.fields = errors;
+  return error;
+}
+
+async function validateRecord(resource, data, ctx, recordId) {
+  const v = createValidator();
+
+  if (resource === "patients") {
+    v.check(data.fullName.trim().length >= 2 && data.fullName.length <= 160, "fullName", "Informe o nome completo do paciente (2 a 160 caracteres).");
+    v.check(!data.email || isValidEmail(data.email), "email", "E-mail do paciente inválido.");
+    v.check(!data.cpf || isValidCpf(data.cpf), "cpf", "CPF inválido.");
+    v.check(!data.birthDate || isIsoDate(data.birthDate), "birthDate", "Data de nascimento inválida.");
+    v.check(["Ativo", "Inativo"].includes(data.status), "status", "Status do paciente inválido.");
+
+    if (v.ok && data.cpf) {
+      const cpf = onlyDigits(data.cpf);
+      const candidates = await prisma.patient.findMany({
+        where: { clinicId: ctx.clinicId, cpf: { not: "" }, NOT: { id: recordId } },
+        select: { cpf: true }
+      });
+      v.check(!candidates.some((item) => onlyDigits(item.cpf) === cpf), "cpf", "Já existe um paciente com este CPF nesta clínica.");
+    }
+  }
+
+  if (resource === "professionals") {
+    v.check(data.name.trim().length >= 2 && data.name.length <= 160, "name", "Informe o nome do profissional.");
+    v.check(!data.email || isValidEmail(data.email), "email", "E-mail do profissional inválido.");
+  }
+
+  if (resource === "products") {
+    v.check(data.name.trim().length >= 1 && data.name.length <= 160, "name", "Informe o nome do produto.");
+    v.check(data.stock >= 0, "stock", "O estoque não pode ser negativo.");
+    v.check(data.minimumStock >= 0, "minimumStock", "O estoque mínimo não pode ser negativo.");
+    v.check(data.price >= 0 && data.unitCost >= 0, "unitCost", "Valores do produto não podem ser negativos.");
+    v.check(!data.expiry || isIsoDate(data.expiry), "expiry", "Data de validade inválida.");
+  }
+
+  if (resource === "appointments") {
+    v.check(Boolean(data.patientId), "patientId", "Selecione o paciente.");
+    v.check(Boolean(data.professionalId), "professionalId", "Selecione o profissional.");
+    v.check(isIsoDate(data.date), "date", "Data do agendamento inválida.");
+    v.check(isTime(data.time), "time", "Horário do agendamento inválido.");
+    v.check(Number.isInteger(data.durationMinutes) && data.durationMinutes >= 5 && data.durationMinutes <= 720, "durationMinutes", "A duração deve ficar entre 5 e 720 minutos.");
+    v.check(appointmentStatuses.includes(data.status), "status", "Status do agendamento inválido.");
+    v.check(financialStatuses.includes(data.paymentStatus), "paymentStatus", "Status de pagamento inválido.");
+    v.check(data.price >= 0, "price", "O valor não pode ser negativo.");
+    v.check(data.paidAmount >= 0 && data.paidAmount <= data.price, "paidAmount", "O valor pago deve ficar entre zero e o valor do atendimento.");
+
+    if (v.ok && blockingAppointmentStatuses.includes(data.status)) {
+      const start = timeToMinutes(data.time);
+      const end = start + data.durationMinutes;
+      const sameDay = await prisma.appointment.findMany({
+        where: {
+          clinicId: ctx.clinicId,
+          professionalId: data.professionalId,
+          date: data.date,
+          status: { in: blockingAppointmentStatuses },
+          NOT: { id: recordId }
+        },
+        select: { time: true, durationMinutes: true }
+      });
+      const conflict = sameDay.some((item) => {
+        const itemStart = timeToMinutes(item.time);
+        return itemStart !== null && start < itemStart + item.durationMinutes && end > itemStart;
+      });
+      v.check(!conflict, "time", "Este profissional já possui um agendamento nesse horário.");
+    }
+  }
+
+  if (resource === "financialEntries") {
+    v.check(["Receita", "Despesa"].includes(data.type), "type", "Tipo de lançamento inválido.");
+    v.check(financialStatuses.includes(data.status), "status", "Status financeiro inválido.");
+    v.check(data.amount >= 0, "amount", "O valor não pode ser negativo.");
+    v.check(data.paidAmount >= 0 && data.paidAmount <= data.amount, "paidAmount", "O valor pago deve ficar entre zero e o valor do lançamento.");
+  }
+
+  if (["anamneses", "contracts", "procedures", "patientFiles", "medicalRecords"].includes(resource)) {
+    v.check(Boolean(data.patientId), "patientId", "Paciente não informado.");
+  }
+
+  if (!v.ok) throw validationError(v.errors);
+}
+
+function prismaFailure(error, resource) {
+  if (error?.code === "P2025") return new HttpError(404, "Registro não encontrado.");
+  if (error?.code === "P2002") return new HttpError(409, "Já existe um registro com este identificador.");
+  if (error?.code === "P2003") {
+    if (resource === "professionals") {
+      return new HttpError(409, "Este profissional possui agendamentos. Altere o status para Inativo em vez de excluir.");
+    }
+    return new HttpError(409, "Este registro possui vínculos e não pode ser excluído.");
+  }
+  return error;
+}
+
+function withoutClinicId(record) {
+  if (!record) return record;
+  const { clinicId: _clinicId, ...rest } = record;
+  return rest;
+}
+
+async function createRecord(ctx, resource, config, body) {
+  const id = body.id === undefined || body.id === "" ? createRecordId(resource) : String(body.id);
+  if (!idPattern.test(id)) throw new HttpError(400, "Identificador inválido.");
+
+  const data = config.sanitize({ ...body, id });
+  await validateRecord(resource, data, ctx, id);
+  await assertReferencesInClinic(data, ctx.clinicId);
+
+  const created = await prisma[config.model].create({ data: { ...data, clinicId: ctx.clinicId } });
+  return withoutClinicId(created);
+}
+
+async function updateRecord(ctx, resource, config, recordId, body, paymentOnly) {
+  const current = await prisma[config.model].findFirst({ where: { id: recordId, clinicId: ctx.clinicId } });
+  if (!current) throw new HttpError(404, "Registro não encontrado.");
+
+  // Perfil financeiro sem permissão de agenda: só altera os campos de pagamento do agendamento.
+  const merged = paymentOnly
+    ? { ...current, ...Object.fromEntries(paymentFields.filter((field) => field in body).map((field) => [field, body[field]])) }
+    : { ...body, id: recordId };
+
+  const data = config.sanitize({ ...merged, id: recordId });
+  delete data.id;
+  await validateRecord(resource, data, ctx, recordId);
+  await assertReferencesInClinic(data, ctx.clinicId);
+
+  const result = await prisma[config.model].updateMany({ where: { id: recordId, clinicId: ctx.clinicId }, data });
+  if (result.count === 0) throw new HttpError(404, "Registro não encontrado.");
+
+  const updated = await prisma[config.model].findFirst({ where: { id: recordId, clinicId: ctx.clinicId } });
+  return withoutClinicId(updated);
+}
+
+async function deleteRecord(ctx, resource, config, recordId) {
+  const current = await prisma[config.model].findFirst({ where: { id: recordId, clinicId: ctx.clinicId } });
+  if (!current) throw new HttpError(404, "Registro não encontrado.");
+
+  const result = await prisma[config.model].deleteMany({ where: { id: recordId, clinicId: ctx.clinicId } });
+  if (result.count === 0) throw new HttpError(404, "Registro não encontrado.");
+
+  if (["patients", "professionals", "products", "appointments"].includes(resource)) {
+    await writeAudit(ctx, {
+      clinicId: ctx.clinicId,
+      action: `${resource}.delete`,
+      entityType: resource,
+      entityId: recordId,
+      summary: `Exclusão de ${config.label}`
     });
-
-  return clinicStateCache.promise;
-}
-
-async function loadClinicStateFromDatabase(options = {}) {
-  const scope = options.scope ?? "all";
-  const patientId = options.patientId ?? "";
-  const collections = clinicScopeCollections(scope);
-  const totalStartedAt = Date.now();
-  console.log(`[clinic:get] total start scope=${scope}`);
-
-  const patientWhere = scope === "patient-detail" && patientId ? { id: patientId } : undefined;
-  const byPatientWhere = scope === "patient-detail" && patientId ? { patientId } : undefined;
-
-  const result = await Promise.allSettled([
-    isCollectionEnabled(collections, "patients")
-      ? timedQuery("patients", () => prisma.patient.findMany({ where: patientWhere, select: patientSelect, orderBy: { fullName: "asc" } }))
-      : Promise.resolve([]),
-    isCollectionEnabled(collections, "products")
-      ? timedQuery("products", () => prisma.product.findMany({ select: productSelect, orderBy: { name: "asc" } }))
-      : Promise.resolve([]),
-    isCollectionEnabled(collections, "professionals")
-      ? timedQuery("professionals", () => prisma.professional.findMany({ select: professionalSelect, orderBy: { name: "asc" } }))
-      : Promise.resolve([]),
-    isCollectionEnabled(collections, "anamneses")
-      ? timedQuery("anamneses", () =>
-          prisma.anamnesisRecord.findMany({
-            where: byPatientWhere,
-            select: anamnesisSelect,
-            orderBy: [{ patientId: "asc" }, { version: "asc" }]
-          })
-        )
-      : Promise.resolve([]),
-    isCollectionEnabled(collections, "contracts")
-      ? timedQuery("contracts", () =>
-          prisma.contractRecord.findMany({
-            where: byPatientWhere,
-            select: contractSelect,
-            orderBy: [{ patientId: "asc" }, { version: "asc" }]
-          })
-        )
-      : Promise.resolve([]),
-    isCollectionEnabled(collections, "procedures")
-      ? timedQuery("procedures", () =>
-          prisma.procedureRecord.findMany({
-            where: byPatientWhere,
-            select: procedureSelect,
-            orderBy: [{ date: "desc" }, { name: "asc" }]
-          })
-        )
-      : Promise.resolve([]),
-    isCollectionEnabled(collections, "patientFiles")
-      ? timedQuery("patientFiles", () => prisma.patientFileRecord.findMany({ where: byPatientWhere, select: patientFileSelect, orderBy: { id: "asc" } }))
-      : Promise.resolve([]),
-    isCollectionEnabled(collections, "appointments")
-      ? timedQuery("appointments", () => prisma.appointment.findMany({ select: appointmentSelect, orderBy: [{ date: "asc" }, { time: "asc" }] }))
-      : Promise.resolve([]),
-    isCollectionEnabled(collections, "medicalRecords")
-      ? timedQuery("medicalRecords", () =>
-          prisma.medicalRecord.findMany({
-            where: byPatientWhere,
-            select: medicalRecordSelect,
-            orderBy: [{ date: "desc" }, { startedAt: "desc" }]
-          })
-        )
-      : Promise.resolve([]),
-    isCollectionEnabled(collections, "financialEntries")
-      ? timedQuery("financialEntries", () => prisma.financialEntry.findMany({ select: financialEntrySelect, orderBy: [{ date: "desc" }, { description: "asc" }] }))
-      : Promise.resolve([])
-  ]);
-
-  const collectionNames = [
-    "patients",
-    "products",
-    "professionals",
-    "anamneses",
-    "contracts",
-    "procedures",
-    "patientFiles",
-    "appointments",
-    "medicalRecords",
-    "financialEntries"
-  ];
-
-  const [
-    patients,
-    products,
-    professionals,
-    anamneses,
-    contracts,
-    procedures,
-    patientFiles,
-    appointments,
-    medicalRecords,
-    financialEntries
-  ] = result.map((item, index) => {
-    if (item.status === "fulfilled") return item.value;
-
-    console.error(`Falha ao carregar ${collectionNames[index]} do banco`, item.reason);
-    return [];
-  });
-
-  const mappingStartedAt = Date.now();
-  const state = {
-    patients,
-    products,
-    professionals,
-    anamneses,
-    contracts,
-    procedures: procedures.map((procedure) => ({
-      ...procedure,
-      professionalId: procedure.professionalId ?? ""
-    })),
-    patientFiles,
-    appointments,
-    medicalRecords: medicalRecords.map((record) => ({
-      ...record,
-      appointmentId: record.appointmentId ?? undefined,
-      professionalId: record.professionalId ?? undefined
-    })),
-    financialEntries
-  };
-  console.log(`[clinic:get] mapping ${Date.now() - mappingStartedAt}ms`);
-  console.log(`[clinic:get] total ${Date.now() - totalStartedAt}ms scope=${scope}`);
-  return state;
-}
-
-function updateClinicStateCache(state) {
-  clinicStateCache.data = state;
-  clinicStateCache.expiresAt = Date.now() + clinicStateCacheTtlMs;
-  clinicStateCache.promise = null;
-}
-
-function clearClinicStateCache() {
-  clinicStateCache.data = null;
-  clinicStateCache.expiresAt = 0;
-  clinicStateCache.promise = null;
-}
-
-function toNumber(value, fallback = 0) {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : fallback;
-}
-
-function toNullableInt(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isInteger(number) ? number : null;
-}
-
-function sanitizePatient(patient) {
-  return {
-    id: String(patient.id),
-    fullName: String(patient.fullName ?? ""),
-    birthDate: String(patient.birthDate ?? ""),
-    cpf: String(patient.cpf ?? ""),
-    phone: String(patient.phone ?? ""),
-    email: String(patient.email ?? ""),
-    address: String(patient.address ?? ""),
-    generalObservations: String(patient.generalObservations ?? ""),
-    allergySummary: String(patient.allergySummary ?? ""),
-    restrictionSummary: String(patient.restrictionSummary ?? ""),
-    status: String(patient.status ?? "Ativo"),
-    createdAt: String(patient.createdAt ?? new Date().toISOString()),
-    updatedAt: String(patient.updatedAt ?? new Date().toISOString())
-  };
-}
-
-function sanitizeProfessional(professional) {
-  return {
-    id: String(professional.id),
-    name: String(professional.name ?? ""),
-    specialty: String(professional.specialty ?? ""),
-    role: String(professional.role ?? "Profissional"),
-    commissionRate: String(professional.commissionRate ?? ""),
-    nextShift: String(professional.nextShift ?? ""),
-    phone: String(professional.phone ?? ""),
-    email: String(professional.email ?? ""),
-    council: String(professional.council ?? ""),
-    status: String(professional.status ?? "Ativo")
-  };
-}
-
-function sanitizeProduct(product) {
-  return {
-    id: String(product.id),
-    name: String(product.name ?? ""),
-    category: String(product.category ?? ""),
-    sku: String(product.sku ?? ""),
-    batch: String(product.batch ?? ""),
-    expiry: String(product.expiry ?? ""),
-    price: toNumber(product.price),
-    stock: toNumber(product.stock),
-    minimumStock: toNumber(product.minimumStock),
-    unit: String(product.unit ?? ""),
-    unitCost: toNumber(product.unitCost),
-    purchaseDate: String(product.purchaseDate ?? ""),
-    supplier: String(product.supplier ?? ""),
-    description: String(product.description ?? "")
-  };
-}
-
-function sanitizeAppointment(appointment) {
-  return {
-    id: String(appointment.id),
-    patientId: String(appointment.patientId),
-    professionalId: String(appointment.professionalId),
-    procedure: String(appointment.procedure ?? ""),
-    date: String(appointment.date ?? ""),
-    time: String(appointment.time ?? ""),
-    originalDate: appointment.originalDate ?? null,
-    originalTime: appointment.originalTime ?? null,
-    rescheduleReason: appointment.rescheduleReason ?? null,
-    isRescheduled: Boolean(appointment.isRescheduled),
-    durationMinutes: toNumber(appointment.durationMinutes, 60),
-    status: String(appointment.status ?? "Agendado"),
-    paymentStatus: String(appointment.paymentStatus ?? "Pendente"),
-    paymentMethod: String(appointment.paymentMethod ?? ""),
-    paymentDate: String(appointment.paymentDate ?? ""),
-    paidAmount: toNumber(appointment.paidAmount),
-    installments: toNullableInt(appointment.installments),
-    notes: String(appointment.notes ?? ""),
-    price: toNumber(appointment.price),
-    history: Array.isArray(appointment.history) ? appointment.history : [],
-    attendanceStartedAt: String(appointment.attendanceStartedAt ?? ""),
-    attendanceFinishedAt: String(appointment.attendanceFinishedAt ?? ""),
-    attendanceDurationMinutes: toNullableInt(appointment.attendanceDurationMinutes),
-    attendanceProcedureDescription: String(appointment.attendanceProcedureDescription ?? ""),
-    attendanceProductsUsed: String(appointment.attendanceProductsUsed ?? ""),
-    attendanceClinicalNotes: String(appointment.attendanceClinicalNotes ?? ""),
-    attendancePostProcedureRecommendations: String(appointment.attendancePostProcedureRecommendations ?? ""),
-    attendanceNextReturn: String(appointment.attendanceNextReturn ?? ""),
-    attendanceEvolution: String(appointment.attendanceEvolution ?? "")
-  };
-}
-
-function sanitizeFinancialEntry(entry) {
-  return {
-    id: String(entry.id),
-    type: String(entry.type ?? "Receita"),
-    appointmentId: entry.appointmentId ?? null,
-    productId: entry.productId ?? null,
-    patientId: entry.patientId ?? null,
-    procedure: entry.procedure ?? null,
-    productName: entry.productName ?? null,
-    description: String(entry.description ?? ""),
-    date: String(entry.date ?? ""),
-    amount: toNumber(entry.amount),
-    paidAmount: toNumber(entry.paidAmount),
-    balanceAmount: toNumber(entry.balanceAmount),
-    status: String(entry.status ?? "Pendente"),
-    paymentMethod: String(entry.paymentMethod ?? ""),
-    paymentDate: String(entry.paymentDate ?? ""),
-    installments: toNullableInt(entry.installments),
-    source: String(entry.source ?? "Lançamento manual")
-  };
-}
-
-function sanitizeAnamnesis(record) {
-  return {
-    id: String(record.id),
-    patientId: String(record.patientId),
-    version: toNumber(record.version, 1),
-    createdAt: String(record.createdAt ?? new Date().toISOString()),
-    updatedAt: String(record.updatedAt ?? new Date().toISOString()),
-    updatedBy: String(record.updatedBy ?? ""),
-    healthHistory: String(record.healthHistory ?? ""),
-    priorDiseases: String(record.priorDiseases ?? ""),
-    surgeries: String(record.surgeries ?? ""),
-    treatments: String(record.treatments ?? ""),
-    allergies: String(record.allergies ?? ""),
-    medications: String(record.medications ?? ""),
-    habits: String(record.habits ?? ""),
-    mainComplaint: String(record.mainComplaint ?? ""),
-    professionalObservations: String(record.professionalObservations ?? ""),
-    checkboxes: record.checkboxes ?? {},
-    attachments: Array.isArray(record.attachments) ? record.attachments : []
-  };
-}
-
-function sanitizeContract(record) {
-  return {
-    id: String(record.id),
-    patientId: String(record.patientId),
-    version: toNumber(record.version, 1),
-    contractType: String(record.contractType ?? ""),
-    signedAt: String(record.signedAt ?? ""),
-    observations: String(record.observations ?? ""),
-    file: record.file ?? {},
-    uploadedAt: String(record.uploadedAt ?? new Date().toISOString())
-  };
-}
-
-function sanitizeProcedure(record) {
-  return {
-    id: String(record.id),
-    patientId: String(record.patientId),
-    name: String(record.name ?? ""),
-    procedureType: String(record.procedureType ?? ""),
-    date: String(record.date ?? ""),
-    professionalId: record.professionalId || null,
-    observations: String(record.observations ?? ""),
-    photos: Array.isArray(record.photos) ? record.photos : []
-  };
-}
-
-function sanitizePatientFile(record) {
-  return {
-    id: String(record.id),
-    patientId: String(record.patientId),
-    category: String(record.category ?? "Geral"),
-    description: String(record.description ?? ""),
-    file: record.file ?? {}
-  };
-}
-
-function sanitizeMedicalRecord(record) {
-  return {
-    id: String(record.id),
-    patientId: String(record.patientId),
-    appointmentId: record.appointmentId ?? null,
-    professionalId: record.professionalId ?? null,
-    date: String(record.date ?? ""),
-    scheduledTime: String(record.scheduledTime ?? ""),
-    status: String(record.status ?? "Finalizado"),
-    procedure: String(record.procedure ?? ""),
-    startedAt: String(record.startedAt ?? ""),
-    finishedAt: String(record.finishedAt ?? ""),
-    durationMinutes: toNullableInt(record.durationMinutes),
-    clinicalNotes: String(record.clinicalNotes ?? ""),
-    recommendations: String(record.recommendations ?? ""),
-    productsUsed: String(record.productsUsed ?? ""),
-    nextReturn: String(record.nextReturn ?? ""),
-    evolution: String(record.evolution ?? ""),
-    createdAt: String(record.createdAt ?? new Date().toISOString()),
-    updatedAt: String(record.updatedAt ?? new Date().toISOString())
-  };
-}
-
-function getQuery(req, key) {
-  if (typeof req.query?.[key] === "string") return req.query[key];
-  const params = new URL(req.url, "http://localhost").searchParams;
-  return params.get(key) ?? "";
-}
-
-function resolveClinicId(session) {
-  return String(session?.clinicId ?? session?.clinic_id ?? session?.sub ?? "default");
-}
-
-function getRequestCacheScope(req) {
-  const scope = normalizeClinicScope(getQuery(req, "scope") || "full");
-  const patientId = getQuery(req, "id");
-  return scope === "patient-detail" && patientId ? `patient-detail:${patientId}` : scope;
-}
-
-async function getClinicStateWithRedis(req, clinicId) {
-  const scope = normalizeClinicScope(getQuery(req, "scope") || "full");
-  const patientId = getQuery(req, "id");
-  const cacheScope = getRequestCacheScope(req);
-  const totalStartedAt = Date.now();
-  console.log(`[clinic:get] total start scope=${cacheScope} clinicId=${clinicId}`);
-
-  const redisStartedAt = Date.now();
-  const cached = await getClinicCache(clinicId, cacheScope);
-  console.log(`[clinic:get] redis ${Date.now() - redisStartedAt}ms scope=${cacheScope} clinicId=${clinicId} hit=${Boolean(cached)}`);
-
-  if (cached) {
-    console.log(`[clinic:get] total ${Date.now() - totalStartedAt}ms scope=${cacheScope} clinicId=${clinicId} source=redis`);
-    return cached;
   }
 
-  const databaseStartedAt = Date.now();
-  const state = await getClinicState({ scope, patientId });
-  console.log(`[clinic:get] database ${Date.now() - databaseStartedAt}ms scope=${cacheScope} clinicId=${clinicId}`);
-
-  const redisSetStartedAt = Date.now();
-  await setClinicCache(clinicId, cacheScope, state, getClinicCacheTtl(cacheScope));
-  console.log(`[clinic:get] redis:set ${Date.now() - redisSetStartedAt}ms scope=${cacheScope} clinicId=${clinicId}`);
-  console.log(`[clinic:get] total ${Date.now() - totalStartedAt}ms scope=${cacheScope} clinicId=${clinicId} source=database`);
-
-  return state;
+  return current;
 }
 
-const resourceConfig = {
-  patients: { model: "patient", sanitize: sanitizePatient },
-  products: { model: "product", sanitize: sanitizeProduct },
-  professionals: { model: "professional", sanitize: sanitizeProfessional },
-  appointments: { model: "appointment", sanitize: sanitizeAppointment },
-  anamneses: { model: "anamnesisRecord", sanitize: sanitizeAnamnesis },
-  contracts: { model: "contractRecord", sanitize: sanitizeContract },
-  procedures: { model: "procedureRecord", sanitize: sanitizeProcedure },
-  patientFiles: { model: "patientFileRecord", sanitize: sanitizePatientFile },
-  medicalRecords: { model: "medicalRecord", sanitize: sanitizeMedicalRecord },
-  financialEntries: { model: "financialEntry", sanitize: sanitizeFinancialEntry }
-};
-
-function prismaErrorStatus(error) {
-  if (error?.code === "P2025") return 404;
-  if (error?.code === "P2003") return 409;
-  return 500;
-}
-
-function prismaErrorMessage(error) {
-  if (error?.code === "P2025") return "Registro não encontrado.";
-  if (error?.code === "P2003") return "Este registro possui vínculos e não pode ser excluído.";
-  return "Não foi possível persistir o registro.";
-}
-
-async function mutateResource(req, res, clinicId) {
+async function mutateResource(req, res, ctx) {
   const resource = getQuery(req, "resource");
-  const id = getQuery(req, "id");
-  const config = resourceConfig[resource];
+  const config = Object.hasOwn(collections, resource) ? collections[resource] : null;
+  if (!config) return json(res, 400, { error: "Recurso inválido." });
 
-  if (!config) {
-    return json(res, 400, { error: "Recurso inválido." });
+  const writePermission = resourcePermissions[resource].write;
+  const isPaymentUpdate = resource === "appointments" && req.method === "PUT" && ctx.can("finance:write");
+  const paymentOnly = !ctx.can(writePermission) && isPaymentUpdate;
+  if (!ctx.can(writePermission) && !paymentOnly) {
+    return json(res, 403, { error: "Você não tem permissão para esta ação." });
   }
+
+  const queryId = getQuery(req, "id");
 
   try {
     if (req.method === "POST") {
-      const body = await readBody(req);
-      const created = await prisma[config.model].create({ data: config.sanitize(body) });
-      clearClinicStateCache();
-      await invalidateClinicCache(clinicId, resource, created);
+      const created = await createRecord(ctx, resource, config, await readBody(req));
+      await invalidateClinicCache(ctx.clinicId, resource, created);
       return json(res, 201, created);
     }
 
     if (req.method === "PUT" || req.method === "PATCH") {
       const body = await readBody(req);
-      const recordId = id || body.id;
-      if (!recordId) return json(res, 400, { error: "Id não informado." });
+      const recordId = String(queryId || body.id || "");
+      if (!idPattern.test(recordId)) return json(res, 400, { error: "Id não informado." });
 
-      const data = config.sanitize({ ...body, id: recordId });
-      delete data.id;
-
-      const updated = await prisma[config.model].update({
-        where: { id: String(recordId) },
-        data
-      });
-      clearClinicStateCache();
-      await invalidateClinicCache(clinicId, resource, updated);
+      const updated = await updateRecord(ctx, resource, config, recordId, body, paymentOnly);
+      await invalidateClinicCache(ctx.clinicId, resource, updated);
       return json(res, 200, updated);
     }
 
     if (req.method === "DELETE") {
-      if (!id) return json(res, 400, { error: "Id não informado." });
+      if (!idPattern.test(queryId)) return json(res, 400, { error: "Id não informado." });
 
-      const deleted = await prisma[config.model].delete({ where: { id: String(id) } });
-      clearClinicStateCache();
-      await invalidateClinicCache(clinicId, resource, deleted);
-      return json(res, 200, { ok: true, id });
+      const deleted = await deleteRecord(ctx, resource, config, queryId);
+      await invalidateClinicCache(ctx.clinicId, resource, deleted);
+      return json(res, 200, { ok: true, id: queryId });
     }
 
-    res.setHeader("Allow", "GET, POST, PUT, PATCH, DELETE");
-    return json(res, 405, { error: "Método não permitido." });
+    return methodNotAllowed(res, ["GET", "POST", "PUT", "PATCH", "DELETE"]);
   } catch (error) {
-    const status = prismaErrorStatus(error);
-    console.error(`[clinic:${resource}:${req.method.toLowerCase()}] Failed to mutate resource`, {
-      resource,
-      id,
-      error
-    });
-    return json(
-      res,
-      status,
-      errorPayload(prismaErrorMessage(error), error, {
-        endpoint: "/api/clinic",
-        method: req.method,
-        resource,
-        id
-      })
-    );
+    const failure = prismaFailure(error, resource);
+    if (failure instanceof HttpError) {
+      return json(res, failure.status, { error: failure.message, ...(failure.fields ? { fields: failure.fields } : {}) });
+    }
+    return handleError(res, failure, `clinic:${resource}:${req.method}`, "Não foi possível salvar o registro. Tente novamente.");
   }
 }
 
 export default async function handler(req, res) {
   try {
-    const session = verifySessionToken(getSessionToken(req));
-    if (!session?.sub) {
-      return json(res, 401, { error: "Sessão não encontrada." });
-    }
+    const ctx = await requireClinicContext(req, res);
+    if (!ctx) return;
 
-    const clinicId = resolveClinicId(session);
+    if (getQuery(req, "resource")) return mutateResource(req, res, ctx);
+    if (req.method === "GET") return json(res, 200, await getClinicState(req, ctx));
 
-    if (getQuery(req, "resource")) {
-      return mutateResource(req, res, clinicId);
-    }
-
-    if (req.method === "GET") {
-      return json(res, 200, await getClinicStateWithRedis(req, clinicId));
-    }
-
-    res.setHeader("Allow", "GET");
-    return json(res, 405, { error: "Método não permitido." });
+    return methodNotAllowed(res, ["GET"]);
   } catch (error) {
-    clearClinicStateCache();
-    console.error("[clinic] Failed to process request", { method: req.method, error });
-    return json(res, 500, errorPayload("Não foi possível acessar os dados da clínica.", error, { endpoint: "/api/clinic", method: req.method }));
+    return handleError(res, error, "clinic", "Não foi possível acessar os dados da clínica.");
   }
 }

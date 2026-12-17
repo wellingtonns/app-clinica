@@ -42,7 +42,7 @@ export async function safeRedisDel(keys) {
   if (!redis || keys.length === 0) return;
 
   try {
-    await Promise.all(keys.map((key) => redis.del(key)));
+    await redis.del(...keys);
   } catch (error) {
     console.warn("[redis:del] Failed to invalidate cache", {
       keys,

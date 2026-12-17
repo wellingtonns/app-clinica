@@ -44,7 +44,8 @@ export function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-export function publicUser(user) {
+// Dados do usuário que o frontend pode ver. Nunca inclui hash de senha nem versão de sessão.
+export function publicUser(user, permissions = []) {
   if (!user) return null;
 
   return {
@@ -52,8 +53,16 @@ export function publicUser(user) {
     name: user.name,
     email: user.email,
     role: user.role,
-    createdAt: user.createdAt,
-    updatedAt: user.updatedAt
+    isPlatformAdmin: Boolean(user.isPlatformAdmin),
+    clinic: user.clinic
+      ? {
+          id: user.clinic.id,
+          name: user.clinic.tradeName || user.clinic.name,
+          status: user.clinic.status,
+          logoUrl: user.clinic.logoUrl ?? ""
+        }
+      : null,
+    permissions
   };
 }
 
@@ -72,7 +81,8 @@ export function createSessionToken(user) {
   return jwt.sign(
     {
       sub: user.id,
-      email: user.email
+      // Versão da sessão: muda ao desativar o usuário ou trocar a senha e invalida tokens antigos.
+      sv: user.sessionVersion ?? 0
     },
     getJwtSecret(),
     { expiresIn: sessionMaxAgeSeconds }
@@ -109,7 +119,7 @@ export function verifySessionToken(token) {
   if (!token) return null;
 
   try {
-    return jwt.verify(token, getJwtSecret());
+    return jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] });
   } catch {
     return null;
   }

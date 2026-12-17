@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { clientIp, consumeRateLimit } from "../_lib/rateLimit.js";
 import { isValidEmail, json, normalizeEmail, prisma, readBody } from "./_utils.js";
 
 const genericMessage = "Se existir uma conta com este e-mail, enviaremos as instrucoes para redefinir a senha.";
@@ -46,9 +47,12 @@ export default async function handler(req, res) {
     const body = await readBody(req);
     const email = normalizeEmail(body.email);
     if (!isValidEmail(email)) return json(res, 200, { message: genericMessage });
+    if (!(await consumeRateLimit(`forgot:ip:${clientIp(req)}`, 10, 60 * 60))) {
+      return json(res, 429, { error: "Muitas solicitações. Tente novamente mais tarde." });
+    }
 
-    const user = await prisma.user.findUnique({ where: { email }, select: { id: true, name: true, email: true } });
-    if (!user) return json(res, 200, { message: genericMessage });
+    const user = await prisma.user.findUnique({ where: { email }, select: { id: true, name: true, email: true, status: true } });
+    if (!user || user.status !== "ACTIVE") return json(res, 200, { message: genericMessage });
 
     const recentToken = await prisma.passwordResetToken.findFirst({
       where: { userId: user.id, createdAt: { gte: new Date(Date.now() - 60_000) } },

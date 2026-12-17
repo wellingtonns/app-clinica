@@ -27,19 +27,8 @@ const apiRoutes = [
   { pattern: /^\/api\/clinic\/?$/, file: "clinic.js" },
   { pattern: /^\/api\/blob\/([^/]+)\/?$/, file: "blob/[action].js", param: "action" },
   { pattern: /^\/api\/auth\/([^/]+)\/?$/, file: "auth/[action].js", param: "action" },
-  { pattern: /^\/api\/patients\/([^/]+)\/history\/?$/, file: "patients/[id]/history.js", param: "id" },
-  {
-    pattern: /^\/api\/patients\/([^/]+)\/attendance-history\/?$/,
-    file: "patients/[id]/attendance-history.js",
-    param: "id"
-  },
-  {
-    pattern: /^\/api\/appointments\/([^/]+)\/medical-record\/?$/,
-    file: "appointments/[id]/medical-record.js",
-    param: "id"
-  },
-  { pattern: /^\/api\/appointments\/([^/]+)\/finalize\/?$/, file: "appointments/[id]/finalize.js", param: "id" },
-  { pattern: /^\/api\/medical-records\/([^/]+)\/?$/, file: "medical-records/[id].js", param: "id" }
+  { pattern: /^\/api\/admin\/([^/]+)\/?$/, file: "admin/[action].js", param: "action" },
+  { pattern: /^\/api\/team\/([^/]+)\/?$/, file: "team/[action].js", param: "action" }
 ];
 
 function sendJson(res, status, payload) {

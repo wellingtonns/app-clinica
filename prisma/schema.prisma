@@ -8,24 +8,74 @@ datasource db {
   directUrl = env("POSTGRES_URL_NON_POOLING")
 }
 
-model User {
-  id        String   @id @default(cuid())
-  name      String
-  email     String   @unique
-  password  String   @default("")
-  role      String   @default("Administrador")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+// Clínica cliente (tenant). Todo dado de negócio pertence a exatamente uma clínica.
+model Clinic {
+  id          String    @id @default(cuid())
+  name        String
+  tradeName   String    @default("")
+  document    String    @default("")
+  phone       String    @default("")
+  email       String    @default("")
+  address     String    @default("")
+  city        String    @default("")
+  state       String    @default("")
+  zipCode     String    @default("")
+  logoUrl     String    @default("")
+  // TRIAL | ACTIVE | SUSPENDED | INACTIVE | CANCELED (validado em api/_lib/roles.js)
+  status      String    @default("TRIAL")
+  trialEndsAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
+  users            User[]
+  patients         Patient[]
+  professionals    Professional[]
+  appointments     Appointment[]
+  medicalRecords   MedicalRecord[]
+  payments         Payment[]
+  financialEntries FinancialEntry[]
+  products         Product[]
+  stockMovements   StockMovement[]
+  anamneses        AnamnesisRecord[]
+  contracts        ContractRecord[]
+  procedures       ProcedureRecord[]
+  patientFiles     PatientFileRecord[]
+  auditLogs        AuditLog[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model User {
+  id              String    @id @default(cuid())
+  name            String
+  email           String    @unique
+  password        String    @default("")
+  // Papel dentro da clínica: CLINIC_ADMIN | RECEPTIONIST | PROFESSIONAL | FINANCIAL
+  role            String    @default("RECEPTIONIST")
+  // Administrador global do SteticSoft (independente do papel na clínica).
+  isPlatformAdmin Boolean   @default(false)
+  // ACTIVE | INACTIVE
+  status          String    @default("ACTIVE")
+  // Incrementado ao desativar o usuário ou trocar a senha: invalida as sessões abertas.
+  sessionVersion  Int       @default(0)
+  lastLoginAt     DateTime?
+  clinicId        String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  clinic              Clinic?              @relation(fields: [clinicId], references: [id], onDelete: Restrict)
   passwordResetTokens PasswordResetToken[]
+
+  @@index([clinicId])
 }
 
 model PasswordResetToken {
-  id        String   @id @default(cuid())
-  tokenHash String   @unique
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
   userId    String
   expiresAt DateTime
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
   usedAt    DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -57,9 +107,14 @@ model Patient {
   patientFiles     PatientFileRecord[]
   financialEntries FinancialEntry[]
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([fullName])
   @@index([status])
   @@index([updatedAt])
+  @@index([clinicId, fullName])
+  @@index([clinicId, status])
 }
 
 model Professional {
@@ -77,78 +132,93 @@ model Professional {
   appointments Appointment[]
   procedures   ProcedureRecord[]
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([name])
   @@index([specialty])
   @@index([status])
+  @@index([clinicId, name])
 }
 
 model Appointment {
-  id               String  @id
-  patientId        String
-  professionalId   String
-  procedure        String
-  date             String
-  time             String
-  originalDate     String?
-  originalTime     String?
-  rescheduleReason String?
-  isRescheduled    Boolean @default(false)
-  durationMinutes  Int
-  status           String
-  paymentStatus    String  @default("Pendente")
-  paymentMethod    String  @default("")
-  paymentDate      String  @default("")
-  paidAmount       Float   @default(0)
-  installments     Int?
-  notes            String  @default("")
-  price            Float   @default(0)
-  history          Json    @default("[]")
-  attendanceStartedAt                    String @default("")
-  attendanceFinishedAt                   String @default("")
+  id                                     String  @id
+  patientId                              String
+  professionalId                         String
+  procedure                              String
+  date                                   String
+  time                                   String
+  originalDate                           String?
+  originalTime                           String?
+  rescheduleReason                       String?
+  isRescheduled                          Boolean @default(false)
+  durationMinutes                        Int
+  status                                 String
+  paymentStatus                          String  @default("Pendente")
+  paymentMethod                          String  @default("")
+  paymentDate                            String  @default("")
+  paidAmount                             Float   @default(0)
+  installments                           Int?
+  notes                                  String  @default("")
+  price                                  Float   @default(0)
+  history                                Json    @default("[]")
+  attendanceStartedAt                    String  @default("")
+  attendanceFinishedAt                   String  @default("")
   attendanceDurationMinutes              Int?
-  attendanceProcedureDescription         String @default("")
-  attendanceProductsUsed                 String @default("")
-  attendanceClinicalNotes                String @default("")
-  attendancePostProcedureRecommendations String @default("")
-  attendanceNextReturn                   String @default("")
-  attendanceEvolution                    String @default("")
+  attendanceProcedureDescription         String  @default("")
+  attendanceProductsUsed                 String  @default("")
+  attendanceClinicalNotes                String  @default("")
+  attendancePostProcedureRecommendations String  @default("")
+  attendanceNextReturn                   String  @default("")
+  attendanceEvolution                    String  @default("")
 
   patient          Patient          @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  professional     Professional     @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  professional     Professional     @relation(fields: [professionalId], references: [id], onDelete: Restrict)
   payment          Payment?
   medicalRecords   MedicalRecord[]
   financialEntries FinancialEntry[]
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([date, time])
   @@index([professionalId, date])
+  @@index([patientId, date])
+  @@index([status, date])
+  @@index([clinicId, date, time])
+  @@index([clinicId, patientId])
 }
 
 model MedicalRecord {
-  id              String @id
+  id              String  @id
   patientId       String
   appointmentId   String?
   professionalId  String?
   date            String
-  scheduledTime   String @default("")
-  status          String @default("Finalizado")
+  scheduledTime   String  @default("")
+  status          String  @default("Finalizado")
   procedure       String
-  startedAt       String @default("")
-  finishedAt      String @default("")
+  startedAt       String  @default("")
+  finishedAt      String  @default("")
   durationMinutes Int?
-  clinicalNotes   String @default("")
-  recommendations String @default("")
-  productsUsed    String @default("")
-  nextReturn      String @default("")
-  evolution       String @default("")
+  clinicalNotes   String  @default("")
+  recommendations String  @default("")
+  productsUsed    String  @default("")
+  nextReturn      String  @default("")
+  evolution       String  @default("")
   createdAt       String
   updatedAt       String
 
   patient     Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
   appointment Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([patientId, date])
   @@index([appointmentId])
   @@index([professionalId])
+  @@index([clinicId, patientId])
 }
 
 model Payment {
@@ -163,6 +233,11 @@ model Payment {
   installments  Int?
 
   appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
+  @@index([clinicId])
 }
 
 model FinancialEntry {
@@ -188,6 +263,9 @@ model FinancialEntry {
   product     Product?     @relation(fields: [productId], references: [id], onDelete: Cascade)
   patient     Patient?     @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([type, date])
   @@index([date, description])
   @@index([status, date])
@@ -195,6 +273,8 @@ model FinancialEntry {
   @@index([patientId])
   @@index([appointmentId])
   @@index([productId])
+  @@index([clinicId, date])
+  @@index([clinicId, type, date])
 }
 
 model Product {
@@ -216,9 +296,13 @@ model Product {
   financialEntries FinancialEntry[]
   stockMovements   StockMovement[]
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([name])
   @@index([category])
   @@index([purchaseDate])
+  @@index([clinicId, name])
 }
 
 model StockMovement {
@@ -234,7 +318,11 @@ model StockMovement {
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([productId, date])
+  @@index([clinicId, date])
 }
 
 model AnamnesisRecord {
@@ -258,7 +346,11 @@ model AnamnesisRecord {
 
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([patientId, version])
+  @@index([clinicId, patientId])
 }
 
 model ContractRecord {
@@ -273,7 +365,11 @@ model ContractRecord {
 
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([patientId, version])
+  @@index([clinicId, patientId])
 }
 
 model ProcedureRecord {
@@ -289,9 +385,13 @@ model ProcedureRecord {
   patient      Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
   professional Professional? @relation(fields: [professionalId], references: [id], onDelete: SetNull)
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([date, name])
   @@index([patientId, date])
   @@index([professionalId, date])
+  @@index([clinicId, date])
 }
 
 model PatientFileRecord {
@@ -303,6 +403,29 @@ model PatientFileRecord {
 
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
   @@index([patientId])
   @@index([category])
+  @@index([clinicId, patientId])
+}
+
+// Trilha de auditoria de ações administrativas (clínicas, usuários, permissões, exclusões).
+model AuditLog {
+  id          String   @id @default(cuid())
+  clinicId    String?
+  actorUserId String?
+  actorEmail  String   @default("")
+  action      String
+  entityType  String
+  entityId    String   @default("")
+  summary     String   @default("")
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  clinic Clinic? @relation(fields: [clinicId], references: [id], onDelete: SetNull)
+
+  @@index([clinicId, createdAt])
+  @@index([createdAt])
 }

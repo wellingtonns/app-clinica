@@ -11,7 +11,7 @@ export default async function handler(req, res) {
     const body = await readBody(req);
     const token = String(body.token ?? "");
     const password = String(body.password ?? "");
-    if (!token || password.length < 8) {
+    if (!token || password.length < 8 || password.length > 128) {
       return json(res, 400, { error: "Informe um link valido e uma senha com pelo menos 8 caracteres." });
     }
 
@@ -23,7 +23,11 @@ export default async function handler(req, res) {
 
     const passwordHash = await bcrypt.hash(password, 12);
     await prisma.$transaction([
-      prisma.user.update({ where: { id: resetToken.userId }, data: { password: passwordHash } }),
+      // Encerra as sessões abertas com a senha antiga.
+      prisma.user.update({
+        where: { id: resetToken.userId },
+        data: { password: passwordHash, sessionVersion: { increment: 1 } }
+      }),
       prisma.passwordResetToken.updateMany({
         where: { userId: resetToken.userId, usedAt: null },
         data: { usedAt: new Date() }
