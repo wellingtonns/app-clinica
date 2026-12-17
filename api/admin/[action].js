@@ -13,7 +13,7 @@ import {
 } from "../_lib/accounts.js";
 import { writeAudit } from "../_lib/audit.js";
 import { HttpError, getLastPathSegment, getQuery, handleError, json, methodNotAllowed, readBody } from "../_lib/http.js";
-import { CLINIC_STATUSES, ROLE_LABELS, isClinicStatus } from "../_lib/roles.js";
+import { CLINIC_STATUSES, CLINIC_STATUSES_WITH_ACCESS, ROLE_LABELS, isClinicStatus } from "../_lib/roles.js";
 import { requirePlatformAdmin } from "../_lib/session.js";
 import { cleanText } from "../_lib/validation.js";
 
@@ -226,6 +226,12 @@ async function changeClinicStatus(ctx, req, res) {
   const status = String(body.status ?? "");
   const reason = cleanText(body.reason, 300);
   if (!isClinicStatus(status)) throw new HttpError(400, "Status inválido.");
+  // Tirar o acesso de uma clínica exige motivo, que fica no histórico.
+  if (!CLINIC_STATUSES_WITH_ACCESS.has(status) && reason.length < 5) {
+    const error = new HttpError(400, "Informe o motivo da mudança (mínimo 5 caracteres).");
+    error.fields = { reason: error.message };
+    throw error;
+  }
 
   const current = await prisma.clinic.findUnique({ where: { id: clinicId }, select: { status: true } });
   if (!current) throw new HttpError(404, "Clínica não encontrada.");

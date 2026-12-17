@@ -749,3 +749,429 @@
     animation: none;
   }
 }
+
+/* Shell: conta, menu recolhível no celular */
+
+.sidebar-top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sidebar-top .brand {
+  flex: 1;
+}
+
+.sidebar-toggle {
+  display: none;
+}
+
+.sidebar-account {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid rgba(214, 160, 178, 0.24);
+}
+
+.sidebar-account strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-account span {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.nav-switch-link {
+  margin-top: 0.5rem;
+}
+
+@media (max-width: 1024px) {
+  .sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+  }
+
+  .sidebar .brand {
+    max-width: 220px;
+    margin-bottom: 0;
+    padding: 0.4rem 0.6rem;
+    box-shadow: none;
+  }
+
+  .sidebar .brand-logo {
+    height: 44px;
+  }
+
+  .sidebar-toggle {
+    display: inline-grid;
+    width: 44px;
+    height: 44px;
+    margin-left: auto;
+  }
+
+  .sidebar-collapsible {
+    display: none;
+    padding-top: 1rem;
+  }
+
+  .sidebar-open .sidebar-collapsible {
+    display: block;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+  }
+}
+
+/* Telas de usuários, configurações e admin da plataforma */
+
+.ui-page {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.ui-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.ui-muted {
+  margin: 0 0 1rem;
+  color: var(--muted);
+}
+
+.ui-section-gap {
+  margin-top: 1.5rem;
+}
+
+.ui-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.ui-subtitle {
+  margin: 0.5rem 0 0;
+  font-size: 1rem;
+}
+
+.ui-page-header-meta,
+.ui-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.ui-page-header-meta small {
+  color: var(--muted);
+}
+
+.ui-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: fit-content;
+  margin-bottom: 0.75rem;
+  color: var(--muted);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ui-back-link:hover {
+  color: #cc136d;
+}
+
+.ui-row-link {
+  color: var(--text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.ui-row-link:hover,
+.ui-row-link:focus-visible {
+  color: #cc136d;
+  text-decoration: underline;
+}
+
+.ui-form-stack {
+  display: grid;
+  gap: 1rem;
+}
+
+.ui-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.ui-form-error {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  color: #8f1d33;
+  background: #fdecef;
+  border: 1px solid #f5c2cc;
+}
+
+.ui-password-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ui-password-input input {
+  padding-right: 3rem;
+}
+
+.ui-password-input .ui-icon-button {
+  position: absolute;
+  right: 4px;
+}
+
+.ui-input-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ui-input-icon svg {
+  position: absolute;
+  left: 0.85rem;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.ui-input-icon input {
+  padding-left: 2.4rem;
+}
+
+.ui-radio-cards {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ui-radio-cards legend {
+  margin-bottom: 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.ui-radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #e6dde2;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.ui-radio-card input {
+  margin-top: 0.2rem;
+  accent-color: #cc136d;
+}
+
+.ui-radio-card span {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.ui-radio-card small {
+  color: var(--muted);
+}
+
+.ui-radio-card-selected {
+  border-color: #cc136d;
+  background: #fdf4f8;
+}
+
+.ui-radio-card:focus-within {
+  box-shadow: 0 0 0 3px rgba(204, 19, 109, 0.18);
+}
+
+.ui-badge-inline {
+  margin-left: 0.5rem;
+  vertical-align: middle;
+}
+
+.ui-cell-actions {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ui-panel-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.ui-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  color: var(--text);
+  background: #f6f1f4;
+}
+
+.ui-callout p {
+  margin: 0;
+}
+
+.ui-callout-danger {
+  color: #7d1a2d;
+  background: #fdecef;
+}
+
+.ui-callout-danger svg {
+  flex: none;
+  color: #b0283f;
+}
+
+.ui-audit-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ui-audit-list li {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 0.15rem 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid #f3edf0;
+}
+
+.ui-audit-list time {
+  grid-row: span 2;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.ui-audit-list small {
+  color: var(--muted);
+}
+
+.ui-two-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem;
+}
+
+.ui-status-list {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ui-status-list a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.5rem;
+  border-radius: 10px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.ui-status-list a:hover,
+.ui-status-list a:focus-visible {
+  background: #fdf8fa;
+}
+
+.ui-bar-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ui-bar-table th,
+.ui-bar-table td {
+  padding: 0.4rem 0;
+}
+
+.ui-bar-table th {
+  width: 70px;
+  font-weight: 600;
+  text-align: left;
+  text-transform: capitalize;
+  color: var(--muted);
+}
+
+.ui-bar {
+  display: block;
+  min-width: 4px;
+  height: 14px;
+  border-radius: 0 6px 6px 0;
+  background: #cc136d;
+}
+
+.ui-bar-value {
+  width: 40px;
+  text-align: right;
+  font-weight: 700;
+}
+
+.ui-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  color: var(--muted);
+}
+
+.ui-pagination > div {
+  display: flex;
+  gap: 0.5rem;
+}
+
+@media (max-width: 640px) {
+  .ui-audit-list li {
+    grid-template-columns: 1fr;
+  }
+
+  .ui-audit-list time {
+    grid-row: auto;
+  }
+
+  .ui-form-actions .ui-button {
+    flex: 1;
+  }
+}
+
+/* Campos inválidos nos formulários antigos (fora de .ui-field) */
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: #c62f4f;
+}

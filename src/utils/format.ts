@@ -31,6 +31,14 @@ export function formatDate(value: string) {
   return new Intl.DateTimeFormat("pt-BR").format(date);
 }
 
+// Para timestamps completos (ex.: 2026-12-17T23:30:00Z): mostra o dia no fuso local, não o dia em UTC.
+export function formatTimestampDate(value: string | null | undefined) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  return new Intl.DateTimeFormat("pt-BR").format(date);
+}
+
 export function formatDateTime(value: string) {
   if (!value) return "-";
   const date = new Date(value);

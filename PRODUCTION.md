@@ -5,7 +5,7 @@ Arquitetura alvo:
 - Vercel Hobby para frontend Vite e funções serverless em `/api`.
 - Supabase Free com PostgreSQL.
 - Prisma ORM.
-- Sem Redis.
+- Redis (Upstash) opcional, só para cache e limite de tentativas de login.
 
 ## Variáveis de ambiente
 
@@ -58,10 +58,74 @@ o administrador:
   senão a senha volta para esse valor a cada deploy.
 - Localmente: rode `npm run prisma:seed` com as mesmas variáveis apontando para o banco desejado.
 
+### Multi-clínica e papéis
+
+Cada usuário pertence a uma clínica (`User.clinicId`) e tem uma função (`User.role`):
+
+| Função | Acesso |
+| --- | --- |
+| `CLINIC_ADMIN` | Tudo da clínica, incluindo usuários e configurações |
+| `RECEPTIONIST` | Pacientes, agenda e financeiro; consulta profissionais e estoque; não vê prontuários |
+| `PROFESSIONAL` | Agenda, pacientes e prontuários; consulta profissionais e estoque; não vê o financeiro |
+| `FINANCIAL` | Financeiro e estoque; consulta pacientes, agenda e profissionais |
+
+A matriz fica em `api/_lib/roles.js` e é aplicada no backend em toda rota. A clínica do usuário
+vem sempre da sessão (banco), nunca de parâmetro enviado pelo navegador.
+
+O administrador da plataforma (`User.isPlatformAdmin = true`) acessa `/admin`: painel, lista de
+clínicas, criação de clínica com o primeiro administrador, alteração de status e usuários. Ele vê
+apenas totais da clínica, nunca dados de pacientes.
+
+Para marcar um usuário como administrador da plataforma, rode o seed com:
+
+```env
+ADMIN_EMAIL="voce@empresa.com"
+ADMIN_PASSWORD="senha-forte"
+ADMIN_PLATFORM="true"
+# opcional: clínica à qual o usuário fica vinculado (padrão: clinic_principal)
+ADMIN_CLINIC_ID="clinic_principal"
+```
+
+Status de clínica: `TRIAL` (em teste) e `ACTIVE` (ativa) têm acesso; `SUSPENDED`, `INACTIVE` e
+`CANCELED` bloqueiam o login e todas as rotas da clínica na hora, sem apagar dados. O fim do período
+de teste (`trialEndsAt`) ainda é só informativo.
+
 ## Migrations
 
 O build da Vercel só roda `prisma migrate deploy` quando `VERCEL_ENV=production`. Deploys de
 Preview não aplicam migrations. Mesmo assim, configure em Preview um banco separado do de produção.
+
+### Migration 000007_multi_tenant
+
+Só adiciona estruturas; não apaga tabela nem coluna:
+
+- cria a tabela `Clinic` e, se já houver dados, a clínica `clinic_principal`;
+- adiciona `clinicId` em todas as tabelas de negócio e preenche os registros existentes com `clinic_principal`;
+- converte o papel antigo dos usuários (`Administrador` → `CLINIC_ADMIN`, `Recepção` → `RECEPTIONIST`,
+  `Profissional` → `PROFESSIONAL`, outros → `RECEPTIONIST`);
+- troca a exclusão em cascata de agendamentos ao apagar profissional por bloqueio (`RESTRICT`);
+- cria a tabela `AuditLog`.
+
+Antes de aplicar em produção: faça backup do banco no Supabase e confira se os papéis antigos dos
+usuários estão entre os valores acima.
+
+## Testes
+
+Os testes de integração da API rodam contra um PostgreSQL local descartável e se recusam a rodar
+em outro host:
+
+```bash
+TEST_DATABASE_URL="postgresql://postgres:SENHA@localhost:5432/steticsoft_test" npm test
+```
+
+Eles aplicam as migrations, criam duas clínicas e verificam isolamento entre clínicas, permissões
+por função, regras de negócio e o admin da plataforma.
+
+## Cache opcional
+
+Com `KV_REST_API_URL` e `KV_REST_API_TOKEN` (Upstash Redis), as leituras de `/api/clinic` e o limite de
+tentativas de login usam Redis. Sem essas variáveis, o app funciona sem cache e o limite de tentativas
+fica em memória por instância.
 
 ## Build
 

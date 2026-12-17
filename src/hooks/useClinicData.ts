@@ -457,6 +457,15 @@ function withSyncedFinancialEntries(data: PersistedClinicData): PersistedClinicD
   };
 }
 
+// Lançamentos de agendamento e de produto são calculados no navegador a partir do agendamento/produto
+// (syncFinancialEntries) e não existem no banco: gravar o lançamento devolvia 404 e desfazia a alteração.
+// A fonte da verdade é o agendamento; só lançamentos avulsos são gravados direto.
+function persistFinancialChange(entry: FinancialEntry | undefined, appointment: Appointment | undefined) {
+  if (appointment) return mutateClinicResource("appointments", "PUT", appointment, appointment.id);
+  if (entry && !entry.appointmentId && !entry.productId) return mutateClinicResource("financialEntries", "PUT", entry, entry.id);
+  return Promise.resolve();
+}
+
 function markClinicDataVersion() {
   clinicDataVersion += 1;
 }
@@ -897,10 +906,7 @@ export function useClinicData() {
         }),
         financialEntries: current.financialEntries.map((item) => (item.id === id ? { ...item, status } : item))
       }), () =>
-        Promise.all([
-          updatedEntry ? mutateClinicResource("financialEntries", "PUT", updatedEntry, id) : Promise.resolve(),
-          updatedAppointment ? mutateClinicResource("appointments", "PUT", updatedAppointment, updatedAppointment.id) : Promise.resolve()
-        ]).then(() => undefined)
+        persistFinancialChange(updatedEntry, updatedAppointment)
       );
     },
     updateFinancialEntry: (
@@ -960,10 +966,7 @@ export function useClinicData() {
           )
         };
       }, () =>
-        Promise.all([
-          updatedEntry ? mutateClinicResource("financialEntries", "PUT", updatedEntry, id) : Promise.resolve(),
-          updatedAppointment ? mutateClinicResource("appointments", "PUT", updatedAppointment, updatedAppointment.id) : Promise.resolve()
-        ]).then(() => undefined)
+        persistFinancialChange(updatedEntry, updatedAppointment)
       );
     }
   };

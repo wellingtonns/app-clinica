@@ -16,12 +16,27 @@ import {
 import { createGeneratedContractAsset } from "../utils/contractPdf";
 import { filesToStoredAssets, isImage, isPdf, triggerDownload } from "../utils/files";
 import { formatDate, formatDateTime, toLocalIsoDate, todayIso } from "../utils/format";
+import { FieldErrors, hasErrors, isValidCpf, isValidEmail, isValidPhone } from "../utils/validators";
 
 type PatientInput = Omit<Patient, "id" | "createdAt" | "updatedAt">;
 type AnamnesisInput = Omit<AnamnesisRecord, "id" | "version" | "createdAt" | "updatedAt">;
 type ContractInput = Omit<ContractRecord, "id" | "version" | "uploadedAt">;
 type ProcedureInput = Omit<ProcedureRecord, "id">;
 type TabKey = "dados" | "historico" | "anamnese" | "contrato" | "fotos";
+type PatientErrors = FieldErrors<"fullName" | "phone" | "cpf" | "email" | "birthDate">;
+
+// Mesmas regras do backend (api/clinic.js), mais telefone obrigatório, que já era exigido pela tela.
+function validatePatientForm(form: PatientInput): PatientErrors {
+  const errors: PatientErrors = {};
+  const name = form.fullName.trim();
+  if (name.length < 2 || name.length > 160) errors.fullName = "Informe o nome completo (2 a 160 caracteres).";
+  if (!form.phone.trim()) errors.phone = "Informe o telefone.";
+  else if (!isValidPhone(form.phone)) errors.phone = "Telefone inválido. Use DDD + número.";
+  if (form.cpf.trim() && !isValidCpf(form.cpf)) errors.cpf = "CPF inválido. Confira os números.";
+  if (form.email.trim() && !isValidEmail(form.email)) errors.email = "E-mail inválido.";
+  if (form.birthDate && form.birthDate > todayIso()) errors.birthDate = "A data de nascimento não pode ser no futuro.";
+  return errors;
+}
 
 type Props = {
   isOpen: boolean;
@@ -339,6 +354,7 @@ export function PatientModal({
   const [activeTab, setActiveTab] = useState<TabKey>("dados");
   const [patientId, setPatientId] = useState<string | null>(patient?.id ?? null);
   const [error, setError] = useState("");
+  const [patientErrors, setPatientErrors] = useState<PatientErrors>({});
   const [patientForm, setPatientForm] = useState<PatientInput>(emptyPatientForm);
   const [anamnesisForm, setAnamnesisForm] = useState<AnamnesisInput>(emptyAnamnesisForm);
   const [contractForm, setContractForm] = useState<ContractInput>(emptyContractForm);
@@ -363,6 +379,7 @@ export function PatientModal({
     if (!isOpen) return;
     setActiveTab("dados");
     setError("");
+    setPatientErrors({});
     setPatientId(patient?.id ?? null);
     setViewerAsset(null);
     setSelectedMedicalRecordId(null);
@@ -531,8 +548,10 @@ export function PatientModal({
   };
 
   const savePatient = (goNext: boolean) => {
-    if (!patientForm.fullName.trim() || !patientForm.phone.trim()) {
-      setError("Nome completo e telefone são obrigatórios.");
+    const nextErrors = validatePatientForm(patientForm);
+    setPatientErrors(nextErrors);
+    if (hasErrors(nextErrors)) {
+      setError("Corrija os campos destacados antes de salvar.");
       return false;
     }
 
@@ -760,23 +779,28 @@ export function PatientModal({
                 <div className="form-grid form-grid-2">
                   <label>
                     <span>Nome completo</span>
-                    <input value={patientForm.fullName} onChange={(event) => setPatientForm({ ...patientForm, fullName: event.target.value })} />
+                    <input aria-invalid={Boolean(patientErrors.fullName)} value={patientForm.fullName} onChange={(event) => setPatientForm({ ...patientForm, fullName: event.target.value })} />
+                    {patientErrors.fullName ? <small className="ui-field-error" role="alert">{patientErrors.fullName}</small> : null}
                   </label>
                   <label>
                     <span>Data de nascimento</span>
-                    <input type="date" value={patientForm.birthDate} onChange={(event) => setPatientForm({ ...patientForm, birthDate: event.target.value })} />
+                    <input aria-invalid={Boolean(patientErrors.birthDate)} max={todayIso()} type="date" value={patientForm.birthDate} onChange={(event) => setPatientForm({ ...patientForm, birthDate: event.target.value })} />
+                    {patientErrors.birthDate ? <small className="ui-field-error" role="alert">{patientErrors.birthDate}</small> : null}
                   </label>
                   <label>
                     <span>CPF</span>
-                    <input value={patientForm.cpf} onChange={(event) => setPatientForm({ ...patientForm, cpf: event.target.value })} />
+                    <input aria-invalid={Boolean(patientErrors.cpf)} inputMode="numeric" value={patientForm.cpf} onChange={(event) => setPatientForm({ ...patientForm, cpf: event.target.value })} />
+                    {patientErrors.cpf ? <small className="ui-field-error" role="alert">{patientErrors.cpf}</small> : null}
                   </label>
                   <label>
                     <span>Telefone</span>
-                    <input value={patientForm.phone} onChange={(event) => setPatientForm({ ...patientForm, phone: event.target.value })} />
+                    <input aria-invalid={Boolean(patientErrors.phone)} type="tel" inputMode="tel" value={patientForm.phone} onChange={(event) => setPatientForm({ ...patientForm, phone: event.target.value })} />
+                    {patientErrors.phone ? <small className="ui-field-error" role="alert">{patientErrors.phone}</small> : null}
                   </label>
                   <label>
                     <span>E-mail</span>
-                    <input type="email" value={patientForm.email} onChange={(event) => setPatientForm({ ...patientForm, email: event.target.value })} />
+                    <input aria-invalid={Boolean(patientErrors.email)} type="email" value={patientForm.email} onChange={(event) => setPatientForm({ ...patientForm, email: event.target.value })} />
+                    {patientErrors.email ? <small className="ui-field-error" role="alert">{patientErrors.email}</small> : null}
                   </label>
                   <label>
                     <span>Status</span>

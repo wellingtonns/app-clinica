@@ -393,6 +393,17 @@ if (!databaseUrl || !isLocal) {
       assert.equal(response.body.clinics[0].usersCount, 1);
     });
 
+    test("suspender clínica sem motivo é recusado e não muda o status", async () => {
+      const response = await admin(sessions.platform, "clinic-status", `?id=${createdClinicId}`, {
+        method: "POST",
+        body: { status: "SUSPENDED" }
+      });
+      assert.equal(response.status, 400);
+      assert.ok(response.body.fields?.reason);
+      const stored = await prisma.clinic.findUnique({ where: { id: createdClinicId }, select: { status: true } });
+      assert.equal(stored.status, "TRIAL");
+    });
+
     test("suspender clínica bloqueia o acesso dela e registra auditoria", async () => {
       const donaCookie = (await login("dona@nova.test")).cookie;
       const response = await admin(sessions.platform, "clinic-status", `?id=${createdClinicId}`, {

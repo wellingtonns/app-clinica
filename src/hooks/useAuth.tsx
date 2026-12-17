@@ -1,10 +1,21 @@
-import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Permission } from "../utils/roles";
+
+export type AuthClinic = {
+  id: string;
+  name: string;
+  status: string;
+  logoUrl: string;
+};
 
 export type AuthUser = {
   id: string;
   name: string;
   email: string;
   role: string;
+  isPlatformAdmin: boolean;
+  clinic: AuthClinic | null;
+  permissions: Permission[];
 };
 
 type AuthResult = {
@@ -18,6 +29,8 @@ type AuthContextValue = {
   login: (email: string, password: string) => Promise<AuthResult>;
   register: (name: string, email: string, password: string) => Promise<AuthResult>;
   logout: () => Promise<void>;
+  refresh: () => Promise<void>;
+  can: (permission: Permission) => boolean;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -39,35 +52,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isCheckingSession, setIsCheckingSession] = useState(true);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) {
-          if (isMounted) setUser(null);
-          return;
-        }
-
-        const payload = (await response.json()) as { user: AuthUser };
-        if (isMounted) setUser(payload.user);
-      })
-      .catch(() => {
-        if (isMounted) setUser(null);
-      })
-      .finally(() => {
-        if (isMounted) setIsCheckingSession(false);
-      });
-
-    return () => {
-      isMounted = false;
-    };
+  const loadSession = useCallback(async () => {
+    try {
+      const response = await fetch("/api/auth/me", { cache: "no-store" });
+      if (!response.ok) {
+        setUser(null);
+        return;
+      }
+      const payload = (await response.json()) as { user: AuthUser };
+      setUser(payload.user);
+    } catch {
+      setUser(null);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadSession().finally(() => setIsCheckingSession(false));
+  }, [loadSession]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
       isCheckingSession,
+      refresh: loadSession,
+      can: (permission) => Boolean(user?.permissions?.includes(permission)),
       login: async (email, password) => {
         const response = await fetch("/api/auth/login", {
           method: "POST",
@@ -107,16 +115,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { ok: true, message: "Cadastro realizado com sucesso." };
       },
       logout: async () => {
+        // Mesmo sem rede, a sessão local é encerrada.
         await fetch("/api/auth/logout", {
           method: "POST",
           cache: "no-store"
-        });
+        }).catch(() => undefined);
         sessionStorage.removeItem("softstetic:clinic-data:v1");
         localStorage.removeItem("softstetic:clinic-data:persistent:v1");
         setUser(null);
       }
     }),
-    [isCheckingSession, user]
+    [isCheckingSession, loadSession, user]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
